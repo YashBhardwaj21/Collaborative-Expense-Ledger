@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build & PWA output
+dist/
+dev-dist/
+.vite/
+
+# TypeScript
+*.tsbuildinfo
+
+# Tests
+coverage/
+
+# Environment
+.env
+.env*.local
+
+# Logs
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
