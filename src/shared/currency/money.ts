@@ -5,28 +5,35 @@ export const CURRENCY_EXPONENT: Readonly<Record<string, CurrencyExponent>> = {
   USD: 2,
   EUR: 2,
   GBP: 2,
+  CAD: 2,
   JPY: 0,
   KRW: 0,
+  CLP: 0,
   KWD: 3,
   BHD: 3,
   OMR: 3,
+  TND: 3,
 };
 
 const ISO_4217_REGEX = /^[A-Z]{3}$/;
 const POSITIVE_DECIMAL_REGEX = /^\d+(?:\.\d+)?$/;
 
 /**
- * Validates that a currency code is a 3-letter uppercase ISO 4217 code.
+ * Validates that a currency code is a supported 3-letter uppercase ISO 4217 code.
  */
 export function isValidCurrencyCode(code: string): boolean {
-  return ISO_4217_REGEX.test(code);
+  return ISO_4217_REGEX.test(code) && Object.hasOwn(CURRENCY_EXPONENT, code);
 }
 
 function getCurrencyExponent(currency: string): CurrencyExponent {
   if (!isValidCurrencyCode(currency)) {
     throw new Error(`Invalid currency code: "${currency}"`);
   }
-  return CURRENCY_EXPONENT[currency] ?? 2;
+  const exponent = CURRENCY_EXPONENT[currency];
+  if (exponent === undefined) {
+    throw new Error(`Unsupported currency: "${currency}"`);
+  }
+  return exponent;
 }
 
 /**

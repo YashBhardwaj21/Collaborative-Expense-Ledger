@@ -12,11 +12,14 @@ describe("CURRENCY_EXPONENT", () => {
     expect(CURRENCY_EXPONENT["USD"]).toBe(2);
     expect(CURRENCY_EXPONENT["EUR"]).toBe(2);
     expect(CURRENCY_EXPONENT["GBP"]).toBe(2);
+    expect(CURRENCY_EXPONENT["CAD"]).toBe(2);
     expect(CURRENCY_EXPONENT["JPY"]).toBe(0);
     expect(CURRENCY_EXPONENT["KRW"]).toBe(0);
+    expect(CURRENCY_EXPONENT["CLP"]).toBe(0);
     expect(CURRENCY_EXPONENT["KWD"]).toBe(3);
     expect(CURRENCY_EXPONENT["BHD"]).toBe(3);
     expect(CURRENCY_EXPONENT["OMR"]).toBe(3);
+    expect(CURRENCY_EXPONENT["TND"]).toBe(3);
   });
 });
 
@@ -28,12 +31,13 @@ describe("isValidCurrencyCode", () => {
     expect(isValidCurrencyCode("CAD")).toBe(true);
   });
 
-  it("rejects lowercase, wrong length, numeric, or symbol codes", () => {
+  it("rejects lowercase, wrong length, numeric, symbol, or unsupported codes", () => {
     expect(isValidCurrencyCode("inr")).toBe(false);
     expect(isValidCurrencyCode("IN")).toBe(false);
     expect(isValidCurrencyCode("INRR")).toBe(false);
     expect(isValidCurrencyCode("123")).toBe(false);
     expect(isValidCurrencyCode("US$")).toBe(false);
+    expect(isValidCurrencyCode("XYZ")).toBe(false);
     expect(isValidCurrencyCode("")).toBe(false);
   });
 });
@@ -49,13 +53,17 @@ describe("parseMajorToMinor", () => {
     expect(parseMajorToMinor("123456.789", "KWD")).toBe(123456789);
   });
 
-  it("handles 0, 2, and 3 decimal exponents and defaults unknown valid codes to 2", () => {
+  it("handles 0, 2, and 3 decimal exponents and rejects unsupported currencies", () => {
     expect(parseMajorToMinor("500", "JPY")).toBe(500);
+    expect(parseMajorToMinor("950", "CLP")).toBe(950);
     expect(parseMajorToMinor("42", "INR")).toBe(4200);
     expect(parseMajorToMinor("42.5", "INR")).toBe(4250);
+    expect(parseMajorToMinor("12.34", "CAD")).toBe(1234);
     expect(parseMajorToMinor("1.5", "KWD")).toBe(1500);
     expect(parseMajorToMinor("1.005", "KWD")).toBe(1005);
-    expect(parseMajorToMinor("12.34", "CAD")).toBe(1234);
+    expect(parseMajorToMinor("2.345", "TND")).toBe(2345);
+    expect(() => parseMajorToMinor("12.34", "XYZ")).toThrow();
+    expect(() => formatMinorToMajor(1234, "XYZ")).toThrow();
   });
 
   it("parses zero values and trimmed whitespace", () => {
