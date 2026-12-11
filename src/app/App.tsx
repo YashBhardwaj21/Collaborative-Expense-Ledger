@@ -1,8 +1,11 @@
+import { AppShell } from "./AppShell";
+import { LedgerProvider } from "./providers/LedgerProvider";
+
 export function App() {
   return (
-    <main>
-      <h1>Tally</h1>
-    </main>
+    <LedgerProvider>
+      <AppShell />
+    </LedgerProvider>
   );
 }
 
