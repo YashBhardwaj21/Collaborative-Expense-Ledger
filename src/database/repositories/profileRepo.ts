@@ -4,6 +4,7 @@ import { localProfileSchema } from "../schemas";
 import type { LocalProfile } from "../types";
 import { appendChangeLog } from "./changeLogHelper";
 import { RepositoryError } from "./errors";
+import { omitUndefinedFields } from "./integrityHelper";
 
 export interface ProfileDefaults {
   displayName?: string;
@@ -31,7 +32,7 @@ export async function getOrInitProfile(
       }
 
       const now = Date.now();
-      const profile = localProfileSchema.parse({
+      const rawProfile = localProfileSchema.parse({
         id: "me",
         displayName: defaults?.displayName ?? "Me",
         upiVpa: defaults?.upiVpa,
@@ -40,6 +41,9 @@ export async function getOrInitProfile(
         createdAt: now,
         updatedAt: now,
       });
+      const profile = omitUndefinedFields(
+        rawProfile as unknown as Record<string, unknown>,
+      ) as unknown as LocalProfile;
 
       await database.profile.put(profile);
       await appendChangeLog(database, {
@@ -69,12 +73,19 @@ export async function updateProfile(
       }
 
       const now = Date.now();
-      const updated = localProfileSchema.parse({
+      const merged: Record<string, unknown> = {
         ...existing,
         ...patch,
         id: "me",
         updatedAt: now,
-      });
+      };
+      if (Object.hasOwn(patch, "upiVpa") && patch.upiVpa === undefined) {
+        delete merged["upiVpa"];
+      }
+      const rawUpdated = localProfileSchema.parse(merged);
+      const updated = omitUndefinedFields(
+        rawUpdated as unknown as Record<string, unknown>,
+      ) as unknown as LocalProfile;
 
       await database.profile.put(updated);
       await appendChangeLog(database, {

@@ -4,6 +4,7 @@ import { friendSchema } from "../schemas";
 import type { Friend } from "../types";
 import { appendChangeLog, resolveActorContext } from "./changeLogHelper";
 import { RepositoryError } from "./errors";
+import { omitUndefinedFields } from "./integrityHelper";
 
 export interface CreateFriendInput {
   name: string;
@@ -19,20 +20,23 @@ export async function createFriend(
   input: CreateFriendInput,
   database: SplitLocalCoreDB = db,
 ): Promise<Friend> {
-  const actor = await resolveActorContext(database);
   const now = Date.now();
-  const friend = friendSchema.parse({
+  const rawFriend = friendSchema.parse({
     id: createId(),
     name: input.name,
     upiVpa: input.upiVpa,
     createdAt: now,
     updatedAt: now,
   });
+  const friend = omitUndefinedFields(
+    rawFriend as unknown as Record<string, unknown>,
+  ) as unknown as Friend;
 
   await database.transaction(
     "rw",
-    [database.friends, database.changeLog],
+    [database.friends, database.profile, database.changeLog],
     async () => {
+      const actor = await resolveActorContext(database);
       await database.friends.add(friend);
       await appendChangeLog(database, {
         entityType: "friend",
@@ -52,23 +56,30 @@ export async function updateFriend(
   patch: UpdateFriendPatch,
   database: SplitLocalCoreDB = db,
 ): Promise<Friend> {
-  const actor = await resolveActorContext(database);
   return database.transaction(
     "rw",
-    [database.friends, database.changeLog],
+    [database.friends, database.profile, database.changeLog],
     async () => {
+      const actor = await resolveActorContext(database);
       const existing = await database.friends.get(id);
       if (!existing || existing.deletedAt !== undefined) {
         throw new RepositoryError("NOT_FOUND", `Friend "${id}" not found`);
       }
 
       const now = Date.now();
-      const updated = friendSchema.parse({
+      const merged: Record<string, unknown> = {
         ...existing,
         ...patch,
         id: existing.id,
         updatedAt: now,
-      });
+      };
+      if (Object.hasOwn(patch, "upiVpa") && patch.upiVpa === undefined) {
+        delete merged["upiVpa"];
+      }
+      const rawUpdated = friendSchema.parse(merged);
+      const updated = omitUndefinedFields(
+        rawUpdated as unknown as Record<string, unknown>,
+      ) as unknown as Friend;
 
       await database.friends.put(updated);
       await appendChangeLog(database, {
@@ -97,11 +108,11 @@ export async function archiveFriend(
   id: string,
   database: SplitLocalCoreDB = db,
 ): Promise<Friend> {
-  const actor = await resolveActorContext(database);
   return database.transaction(
     "rw",
-    [database.friends, database.changeLog],
+    [database.friends, database.profile, database.changeLog],
     async () => {
+      const actor = await resolveActorContext(database);
       const existing = await database.friends.get(id);
       if (!existing || existing.deletedAt !== undefined) {
         throw new RepositoryError("NOT_FOUND", `Friend "${id}" not found`);
@@ -128,20 +139,28 @@ export async function archiveFriend(
   );
 }
 
+/**
+ * Soft-deletes a friend if they are not referenced by any active (non-deleted)
+ * expense (`payers` or `shares`) or active settlement (`fromMemberId` or `toMemberId`).
+ * Soft-deleted expenses/settlements do not block friend deletion so a mistaken
+ * friend can be removed after deleting the expense, while the soft-deleted friend
+ * record remains available for lookup if an expense is later restored.
+ */
 export async function softDeleteFriend(
   id: string,
   database: SplitLocalCoreDB = db,
 ): Promise<Friend> {
-  const actor = await resolveActorContext(database);
   return database.transaction(
     "rw",
     [
       database.friends,
       database.expenses,
       database.settlements,
+      database.profile,
       database.changeLog,
     ],
     async () => {
+      const actor = await resolveActorContext(database);
       const existing = await database.friends.get(id);
       if (!existing || existing.deletedAt !== undefined) {
         throw new RepositoryError("NOT_FOUND", `Friend "${id}" not found`);

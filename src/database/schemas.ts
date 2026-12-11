@@ -69,13 +69,22 @@ export const friendSchema = z.object({
   deletedAt: timestampSchema.optional(),
 });
 
+function hasUniqueItems(items: readonly string[]): boolean {
+  return new Set(items).size === items.length;
+}
+
 export const groupSchema = z.object({
   id: nonEmptyStringSchema,
   name: nonEmptyStringSchema,
   type: z.enum(["trip", "flat", "dining", "custom"]),
   currency: currencyCodeSchema,
   simplifyDebts: z.boolean(),
-  memberIds: z.array(nonEmptyStringSchema),
+  memberIds: z
+    .array(nonEmptyStringSchema)
+    .min(1, "Group must have at least one member")
+    .refine(hasUniqueItems, {
+      message: "Group memberIds must be unique",
+    }),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
   deletedAt: timestampSchema.optional(),
@@ -83,32 +92,47 @@ export const groupSchema = z.object({
 
 export const expensePayerSchema = z.object({
   memberId: nonEmptyStringSchema,
-  paidMinor: nonNegativeMinorUnitsSchema,
+  paidMinor: positiveMinorUnitsSchema,
 });
 
 export const expenseShareSchema = z.object({
   memberId: nonEmptyStringSchema,
   owedMinor: nonNegativeMinorUnitsSchema,
-  inputValue: z.number().finite().nonnegative().optional(),
+  inputValue: z.number().finite().optional(),
 });
 
-export const expenseSchema = z.object({
-  id: nonEmptyStringSchema,
-  groupId: nonEmptyStringSchema.optional(),
-  description: nonEmptyStringSchema,
-  totalMinor: positiveMinorUnitsSchema,
-  currency: currencyCodeSchema,
-  category: nonEmptyStringSchema,
-  date: isoDateSchema,
-  splitMode: z.enum(["equal", "exact", "percentage", "shares", "adjustment"]),
-  payers: z.array(expensePayerSchema).min(1),
-  shares: z.array(expenseShareSchema).min(1),
-  note: z.string().optional(),
-  isRefund: z.boolean().optional(),
-  createdAt: timestampSchema,
-  updatedAt: timestampSchema,
-  deletedAt: timestampSchema.optional(),
-});
+export const expenseSchema = z
+  .object({
+    id: nonEmptyStringSchema,
+    groupId: nonEmptyStringSchema.optional(),
+    description: nonEmptyStringSchema,
+    totalMinor: positiveMinorUnitsSchema,
+    currency: currencyCodeSchema,
+    category: nonEmptyStringSchema,
+    date: isoDateSchema,
+    splitMode: z.enum(["equal", "exact", "percentage", "shares", "adjustment"]),
+    payers: z.array(expensePayerSchema).min(1),
+    shares: z.array(expenseShareSchema).min(1),
+    note: z.string().optional(),
+    isRefund: z.boolean().optional(),
+    createdAt: timestampSchema,
+    updatedAt: timestampSchema,
+    deletedAt: timestampSchema.optional(),
+  })
+  .refine(
+    (expense) => hasUniqueItems(expense.payers.map((p) => p.memberId)),
+    {
+      message: "Expense payers must have unique memberIds",
+      path: ["payers"],
+    },
+  )
+  .refine(
+    (expense) => hasUniqueItems(expense.shares.map((s) => s.memberId)),
+    {
+      message: "Expense shares must have unique memberIds",
+      path: ["shares"],
+    },
+  );
 
 export const settlementSchema = z.object({
   id: nonEmptyStringSchema,

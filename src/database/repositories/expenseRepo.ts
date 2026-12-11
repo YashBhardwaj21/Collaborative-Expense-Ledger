@@ -12,6 +12,11 @@ import type {
 } from "../types";
 import { appendChangeLog, resolveActorContext } from "./changeLogHelper";
 import { RepositoryError } from "./errors";
+import {
+  assertActiveGroupWithMembers,
+  assertActiveMembers,
+  omitUndefinedFields,
+} from "./integrityHelper";
 
 export interface CreateExpenseInput {
   groupId?: string | undefined;
@@ -107,24 +112,50 @@ async function recordExpenseMutation(
   });
 }
 
+async function assertExpenseReferences(
+  database: SplitLocalCoreDB,
+  expense: Expense,
+): Promise<void> {
+  const memberIds = [
+    ...expense.payers.map((p) => p.memberId),
+    ...expense.shares.map((s) => s.memberId),
+  ];
+  await assertActiveMembers(database, memberIds);
+
+  if (expense.groupId !== undefined) {
+    await assertActiveGroupWithMembers(database, expense.groupId, memberIds);
+  }
+}
+
 export async function createExpense(
   input: CreateExpenseInput,
   database: SplitLocalCoreDB = db,
 ): Promise<Expense> {
-  const actor = await resolveActorContext(database);
   const now = Date.now();
-  const expense = expenseSchema.parse({
+  const rawExpense = expenseSchema.parse({
     ...input,
     id: createId(),
     createdAt: now,
     updatedAt: now,
   });
+  const expense = omitUndefinedFields(
+    rawExpense as unknown as Record<string, unknown>,
+  ) as unknown as Expense;
   assertBalancedExpense(expense);
 
   await database.transaction(
     "rw",
-    [database.expenses, database.expenseHistory, database.changeLog],
+    [
+      database.expenses,
+      database.expenseHistory,
+      database.changeLog,
+      database.friends,
+      database.groups,
+      database.profile,
+    ],
     async () => {
+      const actor = await resolveActorContext(database);
+      await assertExpenseReferences(database, expense);
       await recordExpenseMutation(database, expense, "create", now, actor);
     },
   );
@@ -137,25 +168,43 @@ export async function updateExpense(
   patch: UpdateExpensePatch,
   database: SplitLocalCoreDB = db,
 ): Promise<Expense> {
-  const actor = await resolveActorContext(database);
   return database.transaction(
     "rw",
-    [database.expenses, database.expenseHistory, database.changeLog],
+    [
+      database.expenses,
+      database.expenseHistory,
+      database.changeLog,
+      database.friends,
+      database.groups,
+      database.profile,
+    ],
     async () => {
+      const actor = await resolveActorContext(database);
       const existing = await database.expenses.get(id);
       if (!existing || existing.deletedAt !== undefined) {
         throw new RepositoryError("NOT_FOUND", `Expense "${id}" not found`);
       }
 
       const now = Date.now();
-      const updated = expenseSchema.parse({
+      const merged: Record<string, unknown> = {
         ...existing,
         ...patch,
         id: existing.id,
         createdAt: existing.createdAt,
         updatedAt: now,
-      });
+      };
+      for (const key of ["note", "groupId", "isRefund"] as const) {
+        if (Object.hasOwn(patch, key) && patch[key] === undefined) {
+          delete merged[key];
+        }
+      }
+
+      const rawUpdated = expenseSchema.parse(merged);
+      const updated = omitUndefinedFields(
+        rawUpdated as unknown as Record<string, unknown>,
+      ) as unknown as Expense;
       assertBalancedExpense(updated);
+      await assertExpenseReferences(database, updated);
 
       await recordExpenseMutation(database, updated, "edit", now, actor);
       return updated;
@@ -167,11 +216,16 @@ export async function softDeleteExpense(
   id: string,
   database: SplitLocalCoreDB = db,
 ): Promise<Expense> {
-  const actor = await resolveActorContext(database);
   return database.transaction(
     "rw",
-    [database.expenses, database.expenseHistory, database.changeLog],
+    [
+      database.expenses,
+      database.expenseHistory,
+      database.changeLog,
+      database.profile,
+    ],
     async () => {
+      const actor = await resolveActorContext(database);
       const existing = await database.expenses.get(id);
       if (!existing || existing.deletedAt !== undefined) {
         throw new RepositoryError("NOT_FOUND", `Expense "${id}" not found`);
@@ -194,7 +248,6 @@ export async function restoreExpense(
   id: string,
   database: SplitLocalCoreDB = db,
 ): Promise<Expense> {
-  const actor = await resolveActorContext(database);
   return database.transaction(
     "rw",
     [
@@ -202,8 +255,11 @@ export async function restoreExpense(
       database.expenseHistory,
       database.changeLog,
       database.friends,
+      database.groups,
+      database.profile,
     ],
     async () => {
+      const actor = await resolveActorContext(database);
       const existing = await database.expenses.get(id);
       if (!existing) {
         throw new RepositoryError("NOT_FOUND", `Expense "${id}" not found`);
@@ -212,32 +268,17 @@ export async function restoreExpense(
         return existing;
       }
 
-      const referencedFriendIds = Array.from(
-        new Set([
-          ...existing.payers.map((payer) => payer.memberId),
-          ...existing.shares.map((share) => share.memberId),
-        ]),
-      ).filter((memberId) => memberId !== "me");
-
-      if (referencedFriendIds.length > 0) {
-        const friends = await database.friends.bulkGet(referencedFriendIds);
-        const deletedFriend = friends.find(
-          (friend) => friend !== undefined && friend.deletedAt !== undefined,
-        );
-        if (deletedFriend) {
-          throw new RepositoryError(
-            "REFERENCED_ENTITY",
-            `Cannot restore expense "${id}" while referenced friend "${deletedFriend.id}" is deleted`,
-          );
-        }
-      }
+      await assertExpenseReferences(database, existing);
 
       const now = Date.now();
-      const restored = expenseSchema.parse({
+      const rawRestored = expenseSchema.parse({
         ...existing,
         deletedAt: undefined,
         updatedAt: now,
       });
+      const restored = omitUndefinedFields(
+        rawRestored as unknown as Record<string, unknown>,
+      ) as unknown as Expense;
 
       await recordExpenseMutation(database, restored, "restore", now, actor);
       return restored;

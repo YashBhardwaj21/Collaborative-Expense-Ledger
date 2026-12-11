@@ -4,6 +4,11 @@ import { settlementSchema } from "../schemas";
 import type { Settlement, SettlementMethod } from "../types";
 import { appendChangeLog, resolveActorContext } from "./changeLogHelper";
 import { RepositoryError } from "./errors";
+import {
+  assertActiveGroupWithMembers,
+  assertActiveMembers,
+  omitUndefinedFields,
+} from "./integrityHelper";
 
 export interface RecordSettlementInput {
   groupId?: string;
@@ -21,9 +26,8 @@ export async function recordSettlement(
   input: RecordSettlementInput,
   database: SplitLocalCoreDB = db,
 ): Promise<Settlement> {
-  const actor = await resolveActorContext(database);
   const now = Date.now();
-  const settlement = settlementSchema.parse({
+  const rawSettlement = settlementSchema.parse({
     id: createId(),
     groupId: input.groupId,
     fromMemberId: input.fromMemberId,
@@ -36,6 +40,9 @@ export async function recordSettlement(
     confirmedAt: input.confirmedAt ?? now,
     updatedAt: now,
   });
+  const settlement = omitUndefinedFields(
+    rawSettlement as unknown as Record<string, unknown>,
+  ) as unknown as Settlement;
 
   if (settlement.fromMemberId === settlement.toMemberId) {
     throw new RepositoryError(
@@ -46,8 +53,21 @@ export async function recordSettlement(
 
   await database.transaction(
     "rw",
-    [database.settlements, database.changeLog],
+    [
+      database.settlements,
+      database.friends,
+      database.groups,
+      database.profile,
+      database.changeLog,
+    ],
     async () => {
+      const actor = await resolveActorContext(database);
+      const members = [settlement.fromMemberId, settlement.toMemberId];
+      await assertActiveMembers(database, members);
+      if (settlement.groupId !== undefined) {
+        await assertActiveGroupWithMembers(database, settlement.groupId, members);
+      }
+
       await database.settlements.add(settlement);
       await appendChangeLog(database, {
         entityType: "settlement",
@@ -66,11 +86,11 @@ export async function softDeleteSettlement(
   id: string,
   database: SplitLocalCoreDB = db,
 ): Promise<Settlement> {
-  const actor = await resolveActorContext(database);
   return database.transaction(
     "rw",
-    [database.settlements, database.changeLog],
+    [database.settlements, database.profile, database.changeLog],
     async () => {
+      const actor = await resolveActorContext(database);
       const existing = await database.settlements.get(id);
       if (!existing || existing.deletedAt !== undefined) {
         throw new RepositoryError("NOT_FOUND", `Settlement "${id}" not found`);

@@ -155,6 +155,53 @@ describe("SplitLocalCoreDB persistence", () => {
     expect(await testDb.expenseHistory.get(history.historyId)).toEqual(history);
     expect(await testDb.changeLog.get(change.changeId)).toEqual(change);
   });
+
+  it("supports compound index queries on expenseHistory and changeLog", async () => {
+    const friend = makeSampleFriend();
+    const expense = expenseSchema.parse(makeSampleExpense(createId(), friend.id));
+
+    const h1 = expenseHistorySchema.parse({
+      historyId: createId(),
+      expenseId: expense.id,
+      version: 1,
+      snapshot: expense,
+      changedAt: now,
+      reason: "create",
+    });
+    const h2 = expenseHistorySchema.parse({
+      historyId: createId(),
+      expenseId: expense.id,
+      version: 2,
+      snapshot: { ...expense, description: "Updated" },
+      changedAt: now + 1000,
+      reason: "edit",
+    });
+
+    const c1 = changeLogEntrySchema.parse({
+      changeId: createId(),
+      entityType: "expense",
+      entityId: expense.id,
+      op: "CREATE",
+      actorId: "me",
+      deviceId: createId(),
+      createdAt: now,
+    });
+
+    await testDb.expenseHistory.bulkPut([h1, h2]);
+    await testDb.changeLog.put(c1);
+
+    const foundHistory = await testDb.expenseHistory
+      .where("[expenseId+version]")
+      .equals([expense.id, 2])
+      .toArray();
+    expect(foundHistory).toEqual([h2]);
+
+    const foundLogs = await testDb.changeLog
+      .where("[entityType+entityId]")
+      .equals(["expense", expense.id])
+      .toArray();
+    expect(foundLogs).toEqual([c1]);
+  });
 });
 
 describe("Zod boundary schemas", () => {
@@ -233,6 +280,101 @@ describe("Zod boundary schemas", () => {
 
     expect(() =>
       friendSchema.parse({ ...friend, name: "" }),
+    ).toThrow();
+  });
+
+  it("validates real calendar dates including leap years and rejects invalid dates", () => {
+    const friend = makeSampleFriend();
+    const baseExpense = makeSampleExpense(createId(), friend.id);
+
+    expect(() =>
+      expenseSchema.parse({ ...baseExpense, date: "2024-02-29" }),
+    ).not.toThrow();
+
+    for (const invalidDate of [
+      "2026-02-29",
+      "2026-04-31",
+      "2026-00-10",
+      "2026-13-01",
+    ]) {
+      expect(() =>
+        expenseSchema.parse({ ...baseExpense, date: invalidDate }),
+      ).toThrow();
+    }
+  });
+
+  it("rejects empty payers/shares and invalid expenseHistory version or timestamps", () => {
+    const friend = makeSampleFriend();
+    const baseExpense = makeSampleExpense(createId(), friend.id);
+
+    expect(() =>
+      expenseSchema.parse({ ...baseExpense, payers: [] }),
+    ).toThrow();
+    expect(() =>
+      expenseSchema.parse({ ...baseExpense, shares: [] }),
+    ).toThrow();
+    expect(() =>
+      expenseSchema.parse({
+        ...baseExpense,
+        totalMinor: 1000,
+        payers: [
+          { memberId: "me", paidMinor: 1000 },
+          { memberId: "alice", paidMinor: 0 },
+        ],
+      }),
+    ).toThrow();
+    expect(() =>
+      expenseSchema.parse({
+        ...baseExpense,
+        totalMinor: 1000,
+        payers: [
+          { memberId: "me", paidMinor: 500 },
+          { memberId: "me", paidMinor: 500 },
+        ],
+      }),
+    ).toThrow();
+    expect(() =>
+      expenseSchema.parse({
+        ...baseExpense,
+        totalMinor: 1000,
+        shares: [
+          { memberId: "me", owedMinor: 500 },
+          { memberId: "me", owedMinor: 500 },
+        ],
+      }),
+    ).toThrow();
+
+    const baseGroup = makeSampleGroup(["me"]);
+    expect(() =>
+      groupSchema.parse({ ...baseGroup, memberIds: [] }),
+    ).toThrow();
+    expect(() =>
+      groupSchema.parse({ ...baseGroup, memberIds: ["me", "me"] }),
+    ).toThrow();
+
+    const baseHistory = {
+      historyId: createId(),
+      expenseId: baseExpense.id,
+      version: 1,
+      snapshot: baseExpense,
+      changedAt: now,
+      reason: "create" as const,
+    };
+
+    expect(() =>
+      expenseHistorySchema.parse({ ...baseHistory, version: 0 }),
+    ).toThrow();
+    expect(() =>
+      expenseHistorySchema.parse({ ...baseHistory, version: -1 }),
+    ).toThrow();
+    expect(() =>
+      expenseHistorySchema.parse({ ...baseHistory, version: 1.5 }),
+    ).toThrow();
+    expect(() =>
+      expenseHistorySchema.parse({ ...baseHistory, changedAt: -1 }),
+    ).toThrow();
+    expect(() =>
+      expenseHistorySchema.parse({ ...baseHistory, changedAt: 123.45 }),
     ).toThrow();
   });
 });
