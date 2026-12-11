@@ -11,8 +11,8 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
       },
       manifest: {
-        name: "SplitLocal",
-        short_name: "SplitLocal",
+        name: "Untangle",
+        short_name: "Untangle",
         display: "standalone",
         background_color: "#FAF9F6",
         theme_color: "#C83E28",
