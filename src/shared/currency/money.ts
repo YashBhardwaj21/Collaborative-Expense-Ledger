@@ -81,8 +81,10 @@ export function formatMinorToMajor(minor: number, currency: string): string {
     throw new Error(`Minor amount must be a safe integer, got: ${minor}`);
   }
 
-  const sign = minor < 0 ? "-" : "";
-  const absMinor = Math.abs(minor);
+  const normalizedMinor = minor === 0 ? 0 : minor;
+  const minorBig = BigInt(normalizedMinor);
+  const sign = minorBig < 0n ? "-" : "";
+  const absMinor = minorBig < 0n ? -minorBig : minorBig;
 
   if (exponent === 0) {
     return `${sign}${absMinor.toString()}`;

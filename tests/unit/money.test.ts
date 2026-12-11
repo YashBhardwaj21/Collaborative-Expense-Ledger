@@ -66,9 +66,11 @@ describe("parseMajorToMinor", () => {
     expect(() => formatMinorToMajor(1234, "XYZ")).toThrow();
   });
 
-  it("parses zero values and trimmed whitespace", () => {
+  it("parses zero values, leading zeros, and trimmed whitespace", () => {
     expect(parseMajorToMinor("0", "INR")).toBe(0);
+    expect(parseMajorToMinor("000", "INR")).toBe(0);
     expect(parseMajorToMinor("0.00", "INR")).toBe(0);
+    expect(parseMajorToMinor("00019.99", "INR")).toBe(1999);
     expect(parseMajorToMinor("0", "JPY")).toBe(0);
     expect(parseMajorToMinor("0.000", "KWD")).toBe(0);
     expect(parseMajorToMinor("  25.50  ", "INR")).toBe(2550);
@@ -90,6 +92,9 @@ describe("parseMajorToMinor", () => {
     expect(() => parseMajorToMinor("1,000.00", "INR")).toThrow();
     expect(() => parseMajorToMinor("1e5", "INR")).toThrow();
     expect(() => parseMajorToMinor("+10.00", "INR")).toThrow();
+    expect(() => parseMajorToMinor("10 .00", "INR")).toThrow();
+    expect(() => parseMajorToMinor("10. 00", "INR")).toThrow();
+    expect(() => parseMajorToMinor("1 000.00", "INR")).toThrow();
   });
 
   it("rejects extra decimals beyond currency exponent", () => {
@@ -98,7 +103,13 @@ describe("parseMajorToMinor", () => {
     expect(() => parseMajorToMinor("1.2345", "KWD")).toThrow();
   });
 
-  it("rejects non-safe integers and invalid currency codes", () => {
+  it("handles exact safe-integer boundaries and rejects non-safe integers and invalid currency codes", () => {
+    expect(parseMajorToMinor("90071992547409.91", "INR")).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(parseMajorToMinor("9007199254740991", "JPY")).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
     expect(() => parseMajorToMinor("90071992547409.92", "INR")).toThrow();
     expect(() => parseMajorToMinor("9007199254740992", "JPY")).toThrow();
     expect(() => parseMajorToMinor("10.00", "inr")).toThrow();
@@ -118,6 +129,14 @@ describe("formatMinorToMajor", () => {
     expect(formatMinorToMajor(0, "KWD")).toBe("0.000");
     expect(formatMinorToMajor(5, "KWD")).toBe("0.005");
     expect(formatMinorToMajor(1500, "KWD")).toBe("1.500");
+  });
+
+  it("formats -0 as zero and handles MIN_SAFE_INTEGER without overflow", () => {
+    expect(formatMinorToMajor(-0, "INR")).toBe("0.00");
+    expect(formatMinorToMajor(-0, "JPY")).toBe("0");
+    expect(formatMinorToMajor(Number.MIN_SAFE_INTEGER, "INR")).toBe(
+      "-90071992547409.91",
+    );
   });
 
   it("formats negative minor amounts cleanly", () => {
