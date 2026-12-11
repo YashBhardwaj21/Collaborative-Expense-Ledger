@@ -324,19 +324,9 @@ describe("Tally repositories", () => {
   it("blocks restoring an expense when a referenced friend, group, or group membership is invalid", async () => {
     const friend = await createFriend({ name: "Rohan" }, testDb);
     const other = await createFriend({ name: "Other" }, testDb);
-    const group = await createGroup(
-      {
-        name: "Trip",
-        type: "trip",
-        currency: "INR",
-        memberIds: ["me", friend.id, other.id],
-      },
-      testDb,
-    );
 
     const expense = await createExpense(
       {
-        groupId: group.id,
         description: "Cab",
         totalMinor: 20000,
         currency: "INR",
@@ -1064,6 +1054,27 @@ describe("Tally repositories", () => {
     await expect(softDeleteFriend(receiverOnly.id, testDb)).rejects.toThrowError(
       expect.objectContaining({ code: "REFERENCED_ENTITY" }),
     );
+  });
+
+  it("blocks softDeleteFriend while friend is a member of an active group and allows after removal", async () => {
+    const member = await createFriend({ name: "GroupMember" }, testDb);
+    const group = await createGroup(
+      {
+        name: "Active Group",
+        type: "trip",
+        currency: "INR",
+        memberIds: ["me", member.id],
+      },
+      testDb,
+    );
+
+    await expect(softDeleteFriend(member.id, testDb)).rejects.toThrowError(
+      expect.objectContaining({ code: "REFERENCED_ENTITY" }),
+    );
+
+    await removeMember(group.id, member.id, testDb);
+    const deleted = await softDeleteFriend(member.id, testDb);
+    expect(deleted.deletedAt).toBeDefined();
   });
 
   it("keeps removeMember as a no-op for non-members and rejects blank memberIds", async () => {

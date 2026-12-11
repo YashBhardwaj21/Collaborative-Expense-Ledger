@@ -42,10 +42,10 @@ function addMemberDelta(
   balances.set(memberId, current + delta);
 }
 
-function computeCurrencyBuckets(
+function computeCurrencyBucketsBigInt(
   expenses: readonly Expense[],
   settlements: readonly Settlement[],
-): Map<CurrencyCode, { balances: Record<string, number>; totalSpendMinor: bigint }> {
+): Map<CurrencyCode, { balances: Map<string, bigint>; totalSpendMinor: bigint }> {
   const buckets = new Map<CurrencyCode, MutableCurrencyBucket>();
 
   for (const expense of expenses) {
@@ -78,27 +78,39 @@ function computeCurrencyBuckets(
     addMemberDelta(bucket.balances, settlement.toMemberId, -amount);
   }
 
+  for (const [currency, bucket] of buckets.entries()) {
+    let netSum = 0n;
+    for (const netBig of bucket.balances.values()) {
+      netSum += netBig;
+    }
+    if (netSum !== 0n) {
+      throw new AccountingInvariantError(
+        `Zero-sum invariant violated for currency "${currency}": net sum is ${netSum}`,
+      );
+    }
+  }
+
+  return buckets;
+}
+
+function computeCurrencyBuckets(
+  expenses: readonly Expense[],
+  settlements: readonly Settlement[],
+): Map<CurrencyCode, { balances: Record<string, number>; totalSpendMinor: bigint }> {
+  const buckets = computeCurrencyBucketsBigInt(expenses, settlements);
   const computed = new Map<
     CurrencyCode,
     { balances: Record<string, number>; totalSpendMinor: bigint }
   >();
 
   for (const [currency, bucket] of buckets.entries()) {
-    let netSum = 0n;
     const balancesRecord = createNullRecord<number>();
 
     for (const [memberId, netBig] of bucket.balances.entries()) {
-      netSum += netBig;
       setOwnProperty(
         balancesRecord,
         memberId,
         toSafeNumber(netBig, `Balance for "${memberId}" in ${currency}`),
-      );
-    }
-
-    if (netSum !== 0n) {
-      throw new AccountingInvariantError(
-        `Zero-sum invariant violated for currency "${currency}": net sum is ${netSum}`,
       );
     }
 
@@ -109,6 +121,27 @@ function computeCurrencyBuckets(
   }
 
   return computed;
+}
+
+/**
+ * Computes per-currency net balances for a group as `Map<string, bigint>`
+ * without prematurely rejecting intermediate values outside JS safe-integer bounds.
+ */
+export function calculateGroupNetBalancesBigInt(
+  groupId: string,
+  expenses: readonly Expense[],
+  settlements: readonly Settlement[],
+): Map<CurrencyCode, Map<string, bigint>> {
+  const groupExpenses = expenses.filter((expense) => expense.groupId === groupId);
+  const groupSettlements = settlements.filter(
+    (settlement) => settlement.groupId === groupId,
+  );
+  const buckets = computeCurrencyBucketsBigInt(groupExpenses, groupSettlements);
+  const result = new Map<CurrencyCode, Map<string, bigint>>();
+  for (const [currency, bucket] of buckets.entries()) {
+    result.set(currency, bucket.balances);
+  }
+  return result;
 }
 
 /**

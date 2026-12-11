@@ -104,6 +104,21 @@ export async function listActiveFriends(
   );
 }
 
+export async function listArchivedFriends(
+  database: SplitLocalCoreDB = db,
+): Promise<Friend[]> {
+  const all = await database.friends.toArray();
+  return all.filter(
+    (friend) => friend.deletedAt === undefined && friend.archivedAt !== undefined,
+  );
+}
+
+export async function listAllFriends(
+  database: SplitLocalCoreDB = db,
+): Promise<Friend[]> {
+  return database.friends.toArray();
+}
+
 export async function archiveFriend(
   id: string,
   database: SplitLocalCoreDB = db,
@@ -139,6 +154,48 @@ export async function archiveFriend(
   );
 }
 
+export async function unarchiveFriend(
+  id: string,
+  database: SplitLocalCoreDB = db,
+): Promise<Friend> {
+  return database.transaction(
+    "rw",
+    [database.friends, database.profile, database.changeLog],
+    async () => {
+      const actor = await resolveActorContext(database);
+      const existing = await database.friends.get(id);
+      if (!existing || existing.deletedAt !== undefined) {
+        throw new RepositoryError("NOT_FOUND", `Friend "${id}" not found`);
+      }
+
+      if (existing.archivedAt === undefined) {
+        return existing;
+      }
+
+      const now = Date.now();
+      const rawUnarchived = friendSchema.parse({
+        ...existing,
+        archivedAt: undefined,
+        updatedAt: now,
+      });
+      const unarchived = omitUndefinedFields(
+        rawUnarchived as unknown as Record<string, unknown>,
+      ) as unknown as Friend;
+
+      await database.friends.put(unarchived);
+      await appendChangeLog(database, {
+        entityType: "friend",
+        entityId: unarchived.id,
+        op: "EDIT",
+        createdAt: now,
+        actor,
+      });
+
+      return unarchived;
+    },
+  );
+}
+
 /**
  * Soft-deletes a friend if they are not referenced by any active (non-deleted)
  * expense (`payers` or `shares`) or active settlement (`fromMemberId` or `toMemberId`).
@@ -154,6 +211,7 @@ export async function softDeleteFriend(
     "rw",
     [
       database.friends,
+      database.groups,
       database.expenses,
       database.settlements,
       database.profile,
@@ -164,6 +222,19 @@ export async function softDeleteFriend(
       const existing = await database.friends.get(id);
       if (!existing || existing.deletedAt !== undefined) {
         throw new RepositoryError("NOT_FOUND", `Friend "${id}" not found`);
+      }
+
+      const activeGroups = (await database.groups.toArray()).filter(
+        (group) => group.deletedAt === undefined,
+      );
+      const referencedInGroups = activeGroups.some((group) =>
+        group.memberIds.includes(id),
+      );
+      if (referencedInGroups) {
+        throw new RepositoryError(
+          "REFERENCED_ENTITY",
+          `Cannot delete friend "${id}" while they belong to an active group; remove them from the group first`,
+        );
       }
 
       const activeExpenses = (await database.expenses.toArray()).filter(

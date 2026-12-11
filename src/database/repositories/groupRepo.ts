@@ -234,6 +234,13 @@ export async function listActiveGroups(
   return all.filter((group) => group.deletedAt === undefined);
 }
 
+export async function listDeletedGroups(
+  database: SplitLocalCoreDB = db,
+): Promise<Group[]> {
+  const all = await database.groups.toArray();
+  return all.filter((group) => group.deletedAt !== undefined);
+}
+
 export async function softDeleteGroup(
   id: string,
   database: SplitLocalCoreDB = db,

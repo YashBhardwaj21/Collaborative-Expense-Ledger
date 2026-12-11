@@ -649,4 +649,49 @@ describe("calculateCrossGroupFriendBalances", () => {
     });
     expect("bob" in rawResult.friendBalances).toBe(false);
   });
+
+  it("retains group nets and transfers as bigint before merging with non-group offsets", () => {
+    const group = makeGroup({
+      id: "g-bigint-merge",
+      simplifyDebts: true,
+      memberIds: ["me", "alice"],
+    });
+
+    // Group: alice owes me MAX_SAFE_INTEGER + 500
+    const g1 = makeExpense({
+      id: "g-big-1",
+      groupId: "g-bigint-merge",
+      currency: "INR",
+      totalMinor: Number.MAX_SAFE_INTEGER,
+      payers: [{ memberId: "me", paidMinor: Number.MAX_SAFE_INTEGER }],
+      shares: [{ memberId: "alice", owedMinor: Number.MAX_SAFE_INTEGER }],
+    });
+    const g2 = makeExpense({
+      id: "g-big-2",
+      groupId: "g-bigint-merge",
+      currency: "INR",
+      totalMinor: 500,
+      payers: [{ memberId: "me", paidMinor: 500 }],
+      shares: [{ memberId: "alice", owedMinor: 500 }],
+    });
+
+    // Non-group: me owes alice 1000 -> final merged balance = MAX_SAFE_INTEGER - 500
+    const ng = makeExpense({
+      id: "ng-offset",
+      currency: "INR",
+      totalMinor: 1000,
+      payers: [{ memberId: "alice", paidMinor: 1000 }],
+      shares: [{ memberId: "me", owedMinor: 1000 }],
+    });
+
+    const result = calculateCrossGroupFriendBalances(
+      "me",
+      [group],
+      [g1, g2, ng],
+      [],
+    );
+    expect(result.friendBalances["alice"]).toEqual({
+      INR: Number.MAX_SAFE_INTEGER - 500,
+    });
+  });
 });

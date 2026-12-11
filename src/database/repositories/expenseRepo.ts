@@ -308,3 +308,15 @@ export async function listActiveExpenses(
       (groupId === undefined || expense.groupId === groupId),
   );
 }
+
+export async function listDeletedExpenses(
+  groupId?: string,
+  database: SplitLocalCoreDB = db,
+): Promise<Expense[]> {
+  const all = await database.expenses.toArray();
+  return all.filter(
+    (expense) =>
+      expense.deletedAt !== undefined &&
+      (groupId === undefined || expense.groupId === groupId),
+  );
+}

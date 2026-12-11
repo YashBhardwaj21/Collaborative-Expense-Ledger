@@ -3,6 +3,7 @@ import type {
   Expense,
   ExpensePayer,
   ExpenseShare,
+  Group,
   Settlement,
   SplitMode,
 } from "../../src/database/types";
@@ -164,10 +165,48 @@ describe("domain invariants property tests (10,000 randomized trials)", () => {
       const trialExpenses: Expense[] = [];
       const trialSettlements: Settlement[] = [];
 
+      const trialGroups: Group[] =
+        participantCount >= 2
+          ? [
+              {
+                id: `grp-simp-${trial}`,
+                name: "Simplified Group",
+                type: "trip",
+                currency: "INR",
+                simplifyDebts: true,
+                memberIds,
+                createdAt: 1765380000000,
+                updatedAt: 1765380000000,
+              },
+              {
+                id: `grp-raw-${trial}`,
+                name: "Raw Group",
+                type: "flat",
+                currency: "INR",
+                simplifyDebts: false,
+                memberIds,
+                createdAt: 1765380000000,
+                updatedAt: 1765380000000,
+              },
+            ]
+          : [];
+
+      const pickScopeGroupId = (): string | undefined => {
+        if (trialGroups.length === 0) {
+          return undefined;
+        }
+        const roll = randInt(rng, 0, 2);
+        if (roll === 0) {
+          return undefined;
+        }
+        return trialGroups[roll - 1]?.id;
+      };
+
       for (let eIdx = 0; eIdx < expenseCount; eIdx++) {
         const currency = CURRENCIES[randInt(rng, 0, CURRENCIES.length - 1)]!;
         const mode = SPLIT_MODES[randInt(rng, 0, SPLIT_MODES.length - 1)]!;
         const totalMinor = randInt(rng, 1, 250000);
+        const scopeGroupId = pickScopeGroupId();
 
         const payers = generatePayers(rng, totalMinor, memberIds);
         validatePayers(totalMinor, payers);
@@ -180,6 +219,7 @@ describe("domain invariants property tests (10,000 randomized trials)", () => {
 
         trialExpenses.push({
           id: `exp-${trial}-${eIdx}`,
+          ...(scopeGroupId !== undefined ? { groupId: scopeGroupId } : {}),
           description: `Trial ${trial}-${eIdx}`,
           totalMinor,
           currency,
@@ -201,8 +241,12 @@ describe("domain invariants property tests (10,000 randomized trials)", () => {
             const toIdx =
               (fromIdx + randInt(rng, 1, participantCount - 1)) %
               participantCount;
+            const settlementGroupId = pickScopeGroupId();
             trialSettlements.push({
               id: `set-${trial}-${eIdx}-${sIdx}`,
+              ...(settlementGroupId !== undefined
+                ? { groupId: settlementGroupId }
+                : {}),
               fromMemberId: memberIds[fromIdx]!,
               toMemberId: memberIds[toIdx]!,
               amountMinor: randInt(rng, 1, totalMinor + 5000),
@@ -247,7 +291,7 @@ describe("domain invariants property tests (10,000 randomized trials)", () => {
       // Invariant 4: cross-group aggregator prunes 0-valued entries and matches meId net per currency
       const cross = calculateCrossGroupFriendBalances(
         "me",
-        [],
+        trialGroups,
         trialExpenses,
         trialSettlements,
       );

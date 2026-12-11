@@ -1,6 +1,6 @@
 import type { Expense, Group, Settlement } from "../../database/types";
-import { calculateGroupNetBalances } from "./balanceEngine";
-import { simplifyCurrencyDebts } from "./debtSimplifier";
+import { calculateGroupNetBalancesBigInt } from "./balanceEngine";
+import { simplifyCurrencyDebtsBigInt } from "./debtSimplifier";
 import { toSafeNumber } from "./errors";
 import {
   addFriendDelta,
@@ -86,20 +86,20 @@ export function calculateCrossGroupFriendBalances(
     const groupSettlements = settlementsByGroup.get(group.id) ?? [];
 
     if (group.simplifyDebts) {
-      const groupBalances = calculateGroupNetBalances(
+      const groupBalances = calculateGroupNetBalancesBigInt(
         group.id,
         groupExpenses,
         groupSettlements,
       );
-      for (const [currency, balances] of Object.entries(groupBalances)) {
-        const transfers = simplifyCurrencyDebts(currency, balances);
+      for (const [currency, balances] of groupBalances.entries()) {
+        const transfers = simplifyCurrencyDebtsBigInt(currency, balances);
         for (const transfer of transfers) {
           if (transfer.toMemberId === meId && transfer.fromMemberId !== meId) {
             addFriendDelta(
               friendMap,
               transfer.fromMemberId,
               currency,
-              BigInt(transfer.amountMinor),
+              transfer.amountMinor,
             );
           } else if (
             transfer.fromMemberId === meId &&
@@ -109,7 +109,7 @@ export function calculateCrossGroupFriendBalances(
               friendMap,
               transfer.toMemberId,
               currency,
-              -BigInt(transfer.amountMinor),
+              -transfer.amountMinor,
             );
           }
         }

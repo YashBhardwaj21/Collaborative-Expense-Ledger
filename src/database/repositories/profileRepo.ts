@@ -18,6 +18,12 @@ export interface ProfilePatch {
   defaultCurrency?: string;
 }
 
+export async function getProfile(
+  database: SplitLocalCoreDB = db,
+): Promise<LocalProfile | undefined> {
+  return database.profile.get("me");
+}
+
 export async function getOrInitProfile(
   defaults?: ProfileDefaults,
   database: SplitLocalCoreDB = db,

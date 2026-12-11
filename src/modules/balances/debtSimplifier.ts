@@ -31,30 +31,27 @@ function popLargestNode(nodes: BalanceNode[]): BalanceNode {
   return best;
 }
 
+export interface BigIntPairwiseTransfer {
+  fromMemberId: string;
+  toMemberId: string;
+  amountMinor: bigint;
+  currency: string;
+}
+
 /**
- * Simplifies net balances within a single currency into deterministic greedy
- * `PairwiseTransfer`s while preserving every member's net balance.
+ * Simplifies net `bigint` balances within a single currency into deterministic
+ * greedy transfers while preserving every member's net balance.
  */
-export function simplifyCurrencyDebts(
+export function simplifyCurrencyDebtsBigInt(
   currency: string,
-  balances: Record<string, number>,
-): PairwiseTransfer[] {
+  balances: ReadonlyMap<string, bigint>,
+): BigIntPairwiseTransfer[] {
   const debtors: BalanceNode[] = [];
   const creditors: BalanceNode[] = [];
   let sum = 0n;
 
-  for (const memberId of Object.keys(balances)) {
-    const descriptor = Object.getOwnPropertyDescriptor(balances, memberId);
-    const netMinor = descriptor?.value as number;
-    if (!Number.isSafeInteger(netMinor)) {
-      throw new AccountingInvariantError(
-        `Balance for "${memberId}" in ${currency} must be a safe integer, got: ${netMinor}`,
-      );
-    }
-
-    const netBig = BigInt(netMinor);
+  for (const [memberId, netBig] of balances.entries()) {
     sum += netBig;
-
     if (netBig < 0n) {
       debtors.push({ memberId, remaining: -netBig });
     } else if (netBig > 0n) {
@@ -68,7 +65,7 @@ export function simplifyCurrencyDebts(
     );
   }
 
-  const transfers: PairwiseTransfer[] = [];
+  const transfers: BigIntPairwiseTransfer[] = [];
 
   while (debtors.length > 0 && creditors.length > 0) {
     const debtor = popLargestNode(debtors);
@@ -79,16 +76,10 @@ export function simplifyCurrencyDebts(
         ? debtor.remaining
         : creditor.remaining;
 
-    if (amount > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw new AccountingInvariantError(
-        `Transfer amount in ${currency} exceeds safe integer range: ${amount}`,
-      );
-    }
-
     transfers.push({
       fromMemberId: debtor.memberId,
       toMemberId: creditor.memberId,
-      amountMinor: Number(amount),
+      amountMinor: amount,
       currency,
     });
 
@@ -105,13 +96,49 @@ export function simplifyCurrencyDebts(
 
   return transfers.sort((a, b) => {
     if (b.amountMinor !== a.amountMinor) {
-      return b.amountMinor - a.amountMinor;
+      return b.amountMinor > a.amountMinor ? 1 : -1;
     }
     const fromCmp = compareMemberIds(a.fromMemberId, b.fromMemberId);
     if (fromCmp !== 0) {
       return fromCmp;
     }
     return compareMemberIds(a.toMemberId, b.toMemberId);
+  });
+}
+
+/**
+ * Simplifies net balances within a single currency into deterministic greedy
+ * `PairwiseTransfer`s while preserving every member's net balance.
+ */
+export function simplifyCurrencyDebts(
+  currency: string,
+  balances: Record<string, number>,
+): PairwiseTransfer[] {
+  const balanceMap = new Map<string, bigint>();
+
+  for (const memberId of Object.keys(balances)) {
+    const descriptor = Object.getOwnPropertyDescriptor(balances, memberId);
+    const netMinor = descriptor?.value as number;
+    if (!Number.isSafeInteger(netMinor)) {
+      throw new AccountingInvariantError(
+        `Balance for "${memberId}" in ${currency} must be a safe integer, got: ${netMinor}`,
+      );
+    }
+    balanceMap.set(memberId, BigInt(netMinor));
+  }
+
+  return simplifyCurrencyDebtsBigInt(currency, balanceMap).map((transfer) => {
+    if (transfer.amountMinor > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new AccountingInvariantError(
+        `Transfer amount in ${currency} exceeds safe integer range: ${transfer.amountMinor}`,
+      );
+    }
+    return {
+      fromMemberId: transfer.fromMemberId,
+      toMemberId: transfer.toMemberId,
+      amountMinor: Number(transfer.amountMinor),
+      currency: transfer.currency,
+    };
   });
 }
 

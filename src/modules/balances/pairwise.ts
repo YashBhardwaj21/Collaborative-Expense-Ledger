@@ -84,6 +84,11 @@ export function applyRawExpenseObligations(
     );
   }
 
+  const meNet = memberNets.get(meId) ?? 0n;
+  if (meNet === 0n) {
+    return;
+  }
+
   if (creditors.length === 0 || debtors.length === 0) {
     return;
   }
