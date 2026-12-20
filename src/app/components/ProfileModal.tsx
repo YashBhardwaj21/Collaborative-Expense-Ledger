@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LocalProfile } from "../../database/types";
 import { CURRENCY_EXPONENT } from "../../shared/currency/money";
@@ -54,7 +55,7 @@ export function ProfileModal({
   useDialogFocusTrap(dialogRef, nameInputRef);
 
   useEffect(() => {
-    if (mode !== "edit" || !onClose) {
+    if (mode !== "edit" || !onClose || isSubmitting) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -64,7 +65,7 @@ export function ProfileModal({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mode, onClose]);
+  }, [mode, onClose, isSubmitting]);
 
   const currencyCodes = Object.keys(CURRENCY_EXPONENT);
 
@@ -102,23 +103,27 @@ export function ProfileModal({
       aria-modal="true"
       aria-labelledby="profile-modal-title"
       onClick={(e) => {
-        if (mode === "edit" && onClose && e.target === e.currentTarget) {
+        if (mode === "edit" && onClose && !isSubmitting && e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <div ref={dialogRef} className="modal-card">
+      <div ref={dialogRef} className={`modal-card profile-modal-card is-${mode}`}>
         <div className="modal-header">
-          <div className="modal-badge">
-            <BrandMark size={24} />
-          </div>
+          {mode === "create" && (
+            <div className="modal-badge"><BrandMark size={24} /></div>
+          )}
           <h2 id="profile-modal-title" className="modal-title">
             {mode === "create" ? "Set up your local profile" : "Edit profile"}
           </h2>
-          <p className="modal-subtitle">
-            All records stay in this browser&apos;s local storage with no central
-            database.
-          </p>
+          {mode === "create" ? (
+            <p className="modal-subtitle">Your ledger stays in this browser.</p>
+          ) : (
+            <button type="button" className="icon-action-btn" aria-label="Close modal"
+              onClick={onClose} disabled={isSubmitting}>
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         <form className="modal-form" onSubmit={(e) => void handleSubmit(e)}>
@@ -131,7 +136,7 @@ export function ProfileModal({
               id="profile-display-name"
               type="text"
               className="form-input"
-              placeholder="e.g. Aarav Patel"
+              placeholder="Your name"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               disabled={isSubmitting}

@@ -1,18 +1,24 @@
-import {
-  AlertTriangle,
-  ArrowLeftRight,
-  Database,
-  Home,
-  Plus,
-  Receipt,
-  Settings,
-  Users,
-  type LucideIcon,
-} from "lucide-react";
+import { AlertTriangle, Plus } from "lucide-react";
+import home from "../assets/icons/individual/home.svg";
+import homeActive from "../assets/icons/individual/home-active.svg";
+import users from "../assets/icons/individual/users.svg";
+import usersActive from "../assets/icons/individual/users-active.svg";
+import expensesIcon from "../assets/icons/individual/list.svg";
+import expensesActive from "../assets/icons/individual/list-active.svg";
+import transfer from "../assets/icons/individual/transfer.svg";
+import transferActive from "../assets/icons/individual/transfer-active.svg";
+import settings from "../assets/icons/individual/settings.svg";
+import settingsActive from "../assets/icons/individual/settings-active.svg";
+import sparkle from "../assets/illustrations/custom/title-sparkle.svg";
+import receipt from "../assets/illustrations/custom/receipt.svg";
+import plane from "../assets/illustrations/custom/plane.svg";
+import portraitTwo from "../assets/avatars/notionists/notionist-02.svg";
+import portraitThree from "../assets/avatars/notionists/notionist-03.svg";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { DashboardPage } from "../modules/dashboard/DashboardPage";
 import { ExpenseFormModal } from "../modules/expenses/components/ExpenseFormModal";
 import type { Expense } from "../database/types";
+import { Avatar } from "../shared/ui/LedgerAvatar";
 import { BrandMark } from "./components/BrandMark";
 import { ProfileModal, type ProfileFormValues } from "./components/ProfileModal";
 import { useLedger } from "./providers/LedgerProvider";
@@ -49,25 +55,26 @@ interface NavItem {
   id: AppRoute;
   label: string;
   mobileLabel: string;
-  icon: LucideIcon;
+  icon: string;
+  activeIcon: string;
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { id: "dashboard", label: "Dashboard", mobileLabel: "Home", icon: Home },
+  { id: "dashboard", label: "Dashboard", mobileLabel: "Home", icon: home, activeIcon: homeActive },
   {
     id: "friends-groups",
     label: "Friends & Groups",
     mobileLabel: "Groups",
-    icon: Users,
+    icon: users, activeIcon: usersActive,
   },
-  { id: "expenses", label: "Expenses", mobileLabel: "Expenses", icon: Receipt },
+  { id: "expenses", label: "Expenses", mobileLabel: "Expenses", icon: expensesIcon, activeIcon: expensesActive },
   {
     id: "settlements",
     label: "Settlements",
     mobileLabel: "Settle",
-    icon: ArrowLeftRight,
+    icon: transfer, activeIcon: transferActive,
   },
-  { id: "settings", label: "Settings", mobileLabel: "Settings", icon: Settings },
+  { id: "settings", label: "Settings", mobileLabel: "Settings", icon: settings, activeIcon: settingsActive },
 ];
 
 const VALID_ROUTES = new Set<AppRoute>(NAV_ITEMS.map((item) => item.id));
@@ -84,9 +91,10 @@ export function AppShell() {
   const {
     profile,
     isLoading,
+    hasLoadedOnce,
     loadError,
+    refreshError,
     isOnline,
-    storageEstimate,
     refreshLedger,
     initializeProfile,
   } = useLedger();
@@ -98,6 +106,7 @@ export function AppShell() {
   const [friendsDefaultGroupId, setFriendsDefaultGroupId] = useState<
     string | undefined
   >(undefined);
+  const [openGroupCreator, setOpenGroupCreator] = useState(false);
   const [friendsResetKey, setFriendsResetKey] = useState(0);
   const [expenseDefaultId, setExpenseDefaultId] = useState<string | undefined>(
     undefined,
@@ -115,6 +124,14 @@ export function AppShell() {
 
   useEffect(() => {
     const handleHashChange = () => {
+      setInspectedGroupId(undefined);
+      setFriendsDefaultGroupId(undefined);
+      setOpenGroupCreator(false);
+      setExpenseDefaultId(undefined);
+      setSettlementDefaultGroupId(undefined);
+      setFriendsResetKey((key) => key + 1);
+      setExpenseResetKey((key) => key + 1);
+      setSettlementResetKey((key) => key + 1);
       setRoute(readRouteFromHash());
     };
     window.addEventListener("hashchange", handleHashChange);
@@ -123,18 +140,13 @@ export function AppShell() {
 
   function navigateTo(nextRoute: AppRoute): void {
     setRoute(nextRoute);
-    if (typeof window !== "undefined") {
-      window.location.hash = `#${nextRoute}`;
+    if (typeof window !== "undefined" && window.location.hash !== `#${nextRoute}`) {
+      window.history.pushState(null, "", `#${nextRoute}`);
     }
   }
 
   const activeNav =
     NAV_ITEMS.find((item) => item.id === route) ?? NAV_ITEMS[0]!;
-
-  const storagePillText =
-    storageEstimate.usageBytes === null
-      ? "Browser Storage · Est. —"
-      : `Browser Storage · Est. ${Math.max(0, Math.round(storageEstimate.usageBytes / 1024))} KB`;
 
   async function handleOnboardingSubmit(
     values: ProfileFormValues,
@@ -167,7 +179,14 @@ export function AppShell() {
       mainContent = (
         <DashboardPage
           onAddExpense={() => openAddExpenseModal()}
+          onCreateFirstGroup={() => {
+            setFriendsDefaultGroupId(undefined);
+            setOpenGroupCreator(true);
+            setFriendsResetKey((key) => key + 1);
+            navigateTo("friends-groups");
+          }}
           onOpenFriendsGroups={(groupId) => {
+            setOpenGroupCreator(false);
             setFriendsDefaultGroupId(groupId);
             setFriendsResetKey((prev) => prev + 1);
             navigateTo("friends-groups");
@@ -190,6 +209,7 @@ export function AppShell() {
         <FriendsGroupsView
           key={friendsResetKey}
           defaultGroupId={friendsDefaultGroupId}
+          openGroupCreator={openGroupCreator}
           onAddExpense={(defaultGroupId) => openAddExpenseModal(defaultGroupId)}
           onInspectedGroupChange={setInspectedGroupId}
           onSettleGroup={(groupId) => {
@@ -211,12 +231,7 @@ export function AppShell() {
       );
       break;
     case "settlements":
-      mainContent = (
-        <SettlementsPage
-          key={settlementResetKey}
-          defaultGroupId={settlementDefaultGroupId}
-        />
-      );
+      mainContent = null;
       break;
     case "settings":
       mainContent = <SettingsView />;
@@ -225,7 +240,7 @@ export function AppShell() {
 
   return (
     <div className="app-shell">
-      {/* Desktop Left Sidebar */}
+      {/* Desktop navigation */}
       <aside className="desktop-sidebar" aria-label="Primary navigation">
         <div className="sidebar-brand">
           <BrandMark size={24} />
@@ -234,7 +249,6 @@ export function AppShell() {
 
         <nav className="sidebar-nav">
           {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
             const isActive = item.id === route;
             return (
               <a
@@ -244,6 +258,7 @@ export function AppShell() {
                   e.preventDefault();
                   if (item.id === "friends-groups") {
                     setFriendsDefaultGroupId(undefined);
+                    setOpenGroupCreator(false);
                     setFriendsResetKey((prev) => prev + 1);
                   } else if (item.id === "expenses") {
                     setExpenseDefaultId(undefined);
@@ -257,27 +272,15 @@ export function AppShell() {
                 className={isActive ? "sidebar-link is-active" : "sidebar-link"}
                 aria-current={isActive ? "page" : undefined}
               >
-                <Icon size={18} strokeWidth={1.5} />
+                <img className="route-icon" src={isActive ? item.activeIcon : item.icon} alt="" />
                 <span>{item.label}</span>
               </a>
             );
           })}
         </nav>
 
-        <div className="sidebar-footer">
-          <div className="storage-pill tabular-currency">
-            <Database size={14} strokeWidth={1.5} />
-            <span>{storagePillText}</span>
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Column */}
-      <div className="main-column">
-        {/* Desktop Top Header */}
-        <header className="desktop-header">
+        <div className="nav-actions">
           <div className="header-left">
-            <h1 className="desktop-page-title">{activeNav.label}</h1>
             <span
               className={
                 isOnline ? "status-pill is-online" : "status-pill is-offline"
@@ -301,15 +304,22 @@ export function AppShell() {
               <Plus size={16} strokeWidth={2} />
               <span>Add Expense</span>
             </button>
+            {profile && (
+              <button className="profile-nav-button" type="button" aria-label="Local profile" onClick={() => navigateTo("settings")}>
+                <Avatar name={profile.displayName} seed={profile.id} />
+              </button>
+            )}
           </div>
-        </header>
+        </div>
+      </aside>
 
+      <div className="main-column">
         {/* Mobile Compact Top Bar */}
         <header className="mobile-header">
           <div className="mobile-header-left">
             <BrandMark size={22} />
             <div className="mobile-title-stack">
-              <h1 className="mobile-page-title">{activeNav.label}</h1>
+              <span className="mobile-page-title">{activeNav.label}</span>
               <span
                 className={
                   isOnline
@@ -323,24 +333,46 @@ export function AppShell() {
             </div>
           </div>
 
-          {route !== "settings" && (
-            <button
-              type="button"
-              className="btn-primary mobile-cta"
-              onClick={() =>
-                openAddExpenseModal(
-                  route === "friends-groups" ? inspectedGroupId : undefined,
-                )
-              }
-            >
-              <Plus size={15} strokeWidth={2} />
-              <span>Add</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn-primary mobile-cta"
+            aria-label="Add"
+            onClick={() =>
+              openAddExpenseModal(
+                route === "friends-groups" ? inspectedGroupId : undefined,
+              )
+            }
+          >
+            <Plus size={15} strokeWidth={2} />
+          </button>
         </header>
 
         <main className="main-content">
-          {loadError ? (
+          <div className="ledger-page-heading">
+            <h1>{activeNav.label}</h1>
+            {route === "dashboard" && <img className="title-doodle title-sparkle" src={sparkle} alt="" />}
+            {route === "expenses" && <img className="title-doodle title-receipt" src={receipt} alt="" />}
+            {route === "settlements" && <img className="title-doodle title-plane" src={plane} alt="" />}
+            {route === "friends-groups" && (
+              <span className="title-friends" aria-hidden="true">
+                <img src={portraitTwo} alt="" />
+                <img src={portraitThree} alt="" />
+              </span>
+            )}
+          </div>
+          {hasLoadedOnce && refreshError !== null && (
+            <section className="upi-confirm-strip" role="alert">
+              <p>{refreshError}</p>
+              <button type="button" className="btn-secondary" onClick={() => void refreshLedger().catch(() => {})}>
+                Retry Refresh
+              </button>
+            </section>
+          )}
+          {isLoading && !hasLoadedOnce ? (
+            <div className="ledger-skeleton" role="status" aria-label="Loading local ledger">
+              <div /><div /><div /><div />
+            </div>
+          ) : !hasLoadedOnce && loadError !== null ? (
             <section className="surface-card placeholder-card" role="alert">
               <div className="placeholder-icon-wrap" aria-hidden="true">
                 <AlertTriangle size={22} strokeWidth={1.5} />
@@ -364,6 +396,11 @@ export function AppShell() {
               }
             >
               {mainContent}
+              <SettlementsPage
+                active={route === "settlements"}
+                resetKey={settlementResetKey}
+                defaultGroupId={settlementDefaultGroupId}
+              />
             </Suspense>
           )}
         </main>
@@ -372,7 +409,6 @@ export function AppShell() {
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
         {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
           const isActive = item.id === route;
           return (
             <a
@@ -382,6 +418,7 @@ export function AppShell() {
                 e.preventDefault();
                 if (item.id === "friends-groups") {
                   setFriendsDefaultGroupId(undefined);
+                  setOpenGroupCreator(false);
                   setFriendsResetKey((prev) => prev + 1);
                 } else if (item.id === "expenses") {
                   setExpenseDefaultId(undefined);
@@ -397,7 +434,7 @@ export function AppShell() {
               }
               aria-current={isActive ? "page" : undefined}
             >
-              <Icon size={20} strokeWidth={1.6} />
+              <img className="route-icon" src={isActive ? item.activeIcon : item.icon} alt="" />
               <span>{item.mobileLabel}</span>
             </a>
           );
@@ -405,7 +442,7 @@ export function AppShell() {
       </nav>
 
       {/* First-Run Guest Profile Onboarding Modal */}
-      {!isLoading && loadError === null && profile === null && (
+      {hasLoadedOnce && !isLoading && loadError === null && profile === null && (
         <ProfileModal mode="create" onSubmit={handleOnboardingSubmit} />
       )}
 

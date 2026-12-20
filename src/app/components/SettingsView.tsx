@@ -1,8 +1,11 @@
+import plant from "../../assets/illustrations/open-doodles/plant.svg";
+import { useToast } from "../providers/ToastProvider";
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  Lock,
   Pencil,
   Upload,
 } from "lucide-react";
@@ -10,17 +13,14 @@ import { useRef, useState, type ChangeEvent } from "react";
 import {
   type BackupRecordCounts,
   type SplitLocalBackup,
-  validateBackupPayload,
 } from "../../database/backupSchemas";
-import {
-  BackupValidationError,
-  exportLedgerBackup,
-  importLedgerBackup,
-} from "../../database/repositories/backupRepo";
-import { buildExpensesCsv } from "../../modules/dashboard/csvExport";
-import { getInitials } from "../../shared/ui/avatar";
+import { BackupValidationError } from "../../api/errors";
+import { downloadText } from "../../shared/ui/download";
+import { Avatar } from "../../shared/ui/LedgerAvatar";
 import { useLedger } from "../providers/LedgerProvider";
 import { ProfileModal, type ProfileFormValues } from "./ProfileModal";
+
+import { MAX_BACKUP_FILE_BYTES, serializeBackup } from "../../shared/ui/backupExport";
 
 const CURRENCY_DISPLAY: Readonly<Record<string, string>> = {
   INR: "INR (₹)",
@@ -45,28 +45,13 @@ export function formatStorageKb(usageBytes: number | null): string {
   return `${kb} KB`;
 }
 
-function triggerBrowserDownload(
-  content: string,
-  filename: string,
-  mimeType: string,
-): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
-}
-
 function getTodayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
 export function SettingsView() {
-  const {
+  const announce = useToast();
+  const { api, commit,
     profile,
     allFriends,
     groups,
@@ -75,18 +60,25 @@ export function SettingsView() {
     storagePersistence,
     storageEstimate,
     refreshLedger,
+    refreshError,
     saveProfilePatch,
   } = useLedger();
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const selectionGenRef = useRef(0);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [importRefreshFailed, setImportRefreshFailed] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [pendingPreview, setPendingPreview] = useState<{
+    gen: number;
     backup: SplitLocalBackup;
     counts: BackupRecordCounts;
   } | null>(null);
-  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [pendingConfirmGen, setPendingConfirmGen] = useState<number | null>(
+    null,
+  );
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
 
@@ -116,40 +108,51 @@ export function SettingsView() {
       return;
     }
     setIsExporting(true);
+    setExportError(null);
     try {
-      const backup = await exportLedgerBackup();
-      triggerBrowserDownload(
-        JSON.stringify(backup, null, 2),
+      const backup = await api.exportBackup();
+      downloadText(
+        serializeBackup(backup),
         `untangle-backup-${getTodayIsoDate()}.json`,
         "application/json",
       );
+      announce("JSON backup downloaded.");
+    } catch (error) {
+      setExportError(`${error instanceof Error ? error.message : "Export failed."} Please retry the export.`);
     } finally {
       setIsExporting(false);
     }
   }
 
   function handleExportCsv(): void {
-    const csv = buildExpensesCsv({
-      meId: profile?.id ?? "me",
-      meName: profile?.displayName ?? "You",
-      friends: allFriends,
-      groups,
-      expenses,
-    });
-    triggerBrowserDownload(
-      csv,
-      `untangle-expenses-${getTodayIsoDate()}.csv`,
-      "text/csv;charset=utf-8",
-    );
+    setExportError(null);
+    try {
+      const csv = api.exportExpensesCsv({
+        meId: profile?.id ?? "me",
+        meName: profile?.displayName ?? "You",
+        friends: allFriends,
+        groups,
+        expenses,
+      });
+      downloadText(
+        csv,
+        `untangle-expenses-${getTodayIsoDate()}.csv`,
+        "text/csv;charset=utf-8",
+      );
+      announce("Expenses CSV exported.");
+    } catch (error) {
+      setExportError(`${error instanceof Error ? error.message : "Export failed."} Please retry the export.`);
+    }
   }
 
   async function handleBackupFileSelect(
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> {
+    const gen = ++selectionGenRef.current;
     const file = event.target.files?.[0];
     setImportErrors([]);
     setImportSuccess(null);
-    setConfirmReplace(false);
+    setPendingConfirmGen(null);
     setPendingPreview(null);
 
     if (!file) {
@@ -157,30 +160,54 @@ export function SettingsView() {
     }
 
     try {
+      if (file.size > MAX_BACKUP_FILE_BYTES) {
+        setImportErrors(["Backup exceeds the 25 MB file size limit."]);
+        return;
+      }
       const text = await file.text();
+      if (gen !== selectionGenRef.current) {
+        return;
+      }
       const parsed: unknown = JSON.parse(text);
-      const validation = validateBackupPayload(parsed);
+      const validation = api.validateBackup(parsed);
+      if (gen !== selectionGenRef.current) {
+        return;
+      }
       if (!validation.ok) {
         setImportErrors(validation.errors);
         return;
       }
       setPendingPreview({
+        gen,
         backup: validation.backup,
         counts: validation.counts,
       });
     } catch {
+      if (gen !== selectionGenRef.current) {
+        return;
+      }
       setImportErrors([
         "Could not parse JSON file. Select a valid Untangle backup JSON.",
       ]);
     } finally {
-      if (fileInputRef.current) {
+      if (gen === selectionGenRef.current && fileInputRef.current) {
         fileInputRef.current.value = "";
       }
     }
   }
 
   async function handleRunImport(mode: "merge" | "replace"): Promise<void> {
-    if (!pendingPreview || isImporting) {
+    if (
+      !pendingPreview ||
+      isImporting ||
+      pendingPreview.gen !== selectionGenRef.current
+    ) {
+      return;
+    }
+    if (
+      mode === "replace" &&
+      pendingConfirmGen !== selectionGenRef.current
+    ) {
       return;
     }
 
@@ -189,10 +216,12 @@ export function SettingsView() {
     setImportSuccess(null);
 
     try {
-      const summary = await importLedgerBackup(pendingPreview.backup, mode);
-      await refreshLedger();
+      const result = await commit(() => api.importBackup(pendingPreview.backup, mode));
+      if (!result.committed) throw result.error;
+      const summary = result.data;
+      setImportRefreshFailed(result.refreshError !== null);
       setPendingPreview(null);
-      setConfirmReplace(false);
+      setPendingConfirmGen(null);
       setImportSuccess(
         `Imported: ${summary.added} added, ${summary.updated} updated, ${summary.skipped} skipped`,
       );
@@ -204,6 +233,19 @@ export function SettingsView() {
           err instanceof Error ? err.message : "Failed to import backup.",
         ]);
       }
+      setIsImporting(false);
+      return;
+    }
+    setIsImporting(false);
+  }
+
+  async function refreshAfterImport(): Promise<void> {
+    setIsImporting(true);
+    setImportRefreshFailed(false);
+    try {
+      await refreshLedger();
+    } catch {
+      setImportRefreshFailed(true);
     } finally {
       setIsImporting(false);
     }
@@ -211,6 +253,7 @@ export function SettingsView() {
 
   return (
     <div className="settings-grid">
+      <div className="settings-stack">
       <section className="surface-card settings-card" aria-label="Local Profile">
         <h2 className="card-heading">Local Profile</h2>
 
@@ -218,7 +261,7 @@ export function SettingsView() {
           <div className="profile-summary">
             <div className="profile-identity">
               <div className="avatar-circle" aria-hidden="true">
-                {getInitials(profile.displayName)}
+                <Avatar name={profile.displayName} seed={profile.id} />
               </div>
               <div className="profile-name">{profile.displayName}</div>
             </div>
@@ -258,10 +301,11 @@ export function SettingsView() {
       </section>
 
       <section
-        className="surface-card settings-card"
+        className="surface-card settings-card settings-vault"
         aria-label="Storage Details"
       >
-        <h2 className="card-heading">Storage Details</h2>
+        <img className="ledger-doodle vault-doodle" src={plant} alt="" />
+        <h2 className="card-heading">Local Vault</h2>
         <dl className="detail-list">
           <div className="detail-row">
             <dt>Status:</dt>
@@ -284,6 +328,8 @@ export function SettingsView() {
         </dl>
       </section>
 
+      </div>
+
       <section
         className="surface-card settings-card settings-backup-card"
         aria-label="Backup & Data Portability"
@@ -296,6 +342,8 @@ export function SettingsView() {
 
         <div className="backup-section-block">
           <h3 className="backup-subheading">Export</h3>
+          <p className="backup-privacy-note"><Lock size={16} aria-hidden="true" /> Backups are unencrypted local JSON. Store them safely.</p>
+          {exportError && <p role="alert">{exportError}</p>}
           <div className="backup-action-row">
             <button
               type="button"
@@ -321,7 +369,7 @@ export function SettingsView() {
 
         <div className="backup-section-block">
           <h3 className="backup-subheading">Import / Restore</h3>
-          <label className="backup-file-label">
+          <label className="backup-file-label backup-dropzone">
             <Upload size={15} strokeWidth={1.75} />
             <span>Choose Backup JSON File</span>
             <input
@@ -352,6 +400,13 @@ export function SettingsView() {
             </div>
           )}
 
+          {importRefreshFailed && refreshError !== null && (
+            <div className="backup-error-box" role="alert">
+              <p>Backup imported locally, but the view failed to refresh.</p>
+              <button type="button" className="btn-secondary" disabled={isImporting}
+                onClick={() => void refreshAfterImport()}>Retry Refresh</button>
+            </div>
+          )}
           {pendingPreview && (
             <div className="backup-preview-box">
               <div className="backup-preview-meta">
@@ -363,7 +418,8 @@ export function SettingsView() {
                 </span>
               </div>
 
-              {confirmReplace ? (
+              {pendingConfirmGen !== null &&
+              pendingConfirmGen === pendingPreview.gen ? (
                 <div className="upi-confirm-strip" role="alert">
                   <div className="upi-confirm-warning">
                     <AlertTriangle
@@ -388,7 +444,7 @@ export function SettingsView() {
                     <button
                       type="button"
                       className="btn-secondary"
-                      onClick={() => setConfirmReplace(false)}
+                      onClick={() => setPendingConfirmGen(null)}
                       disabled={isImporting}
                     >
                       Cancel
@@ -408,7 +464,7 @@ export function SettingsView() {
                   <button
                     type="button"
                     className="btn-danger-outline backup-btn"
-                    onClick={() => setConfirmReplace(true)}
+                    onClick={() => setPendingConfirmGen(pendingPreview.gen)}
                     disabled={isImporting}
                   >
                     Replace Entire Vault
