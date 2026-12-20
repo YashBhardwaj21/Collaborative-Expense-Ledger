@@ -308,7 +308,7 @@ export async function restoreGroup(
 ): Promise<Group> {
   return database.transaction(
     "rw",
-    [database.groups, database.profile, database.changeLog],
+    [database.groups, database.friends, database.profile, database.changeLog],
     async () => {
       const actor = await resolveActorContext(database);
       const existing = await database.groups.get(id);
@@ -320,6 +320,7 @@ export async function restoreGroup(
         return existing;
       }
 
+      await assertActiveMembers(database, existing.memberIds);
       const now = Date.now();
       const rawRestored = groupSchema.parse({
         ...existing,

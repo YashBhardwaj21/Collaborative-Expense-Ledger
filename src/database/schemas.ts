@@ -143,12 +143,16 @@ export const settlementSchema = z.object({
   currency: currencyCodeSchema,
   method: z.enum(["upi", "cash", "bank", "other"]),
   status: z.literal("confirmed"),
-  upiRef: nonEmptyStringSchema
-    .max(35, "Reference ID must be 35 characters or fewer")
-    .optional(),
+  upiRef: nonEmptyStringSchema.optional(),
   confirmedAt: timestampSchema,
   updatedAt: timestampSchema,
   deletedAt: timestampSchema.optional(),
+});
+
+export const createSettlementSchema = settlementSchema.extend({
+  upiRef: nonEmptyStringSchema
+    .max(35, "Reference ID must be 35 characters or fewer")
+    .optional(),
 });
 
 export const expenseHistorySchema = z.object({
@@ -158,6 +162,9 @@ export const expenseHistorySchema = z.object({
   snapshot: expenseSchema,
   changedAt: timestampSchema,
   reason: z.enum(["create", "edit", "delete", "restore"]),
+}).refine((entry) => entry.expenseId === entry.snapshot.id, {
+  message: "Expense history snapshot ID must match expenseId",
+  path: ["snapshot", "id"],
 });
 
 export const changeLogEntrySchema = z.object({

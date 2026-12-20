@@ -1,6 +1,6 @@
 import { createId } from "../../shared/id/id";
 import { db, type SplitLocalCoreDB } from "../db";
-import { settlementSchema } from "../schemas";
+import { createSettlementSchema, settlementSchema } from "../schemas";
 import type { Settlement, SettlementMethod } from "../types";
 import { appendChangeLog, resolveActorContext } from "./changeLogHelper";
 import { RepositoryError } from "./errors";
@@ -27,7 +27,7 @@ export async function recordSettlement(
   database: SplitLocalCoreDB = db,
 ): Promise<Settlement> {
   const now = Date.now();
-  const rawSettlement = settlementSchema.parse({
+  const rawSettlement = createSettlementSchema.parse({
     id: createId(),
     groupId: input.groupId,
     fromMemberId: input.fromMemberId,

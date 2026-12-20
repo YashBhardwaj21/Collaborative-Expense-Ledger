@@ -24,7 +24,11 @@ export const BackupEnvelopeSchema = z.object({
   exportedAt: z.string().datetime(),
   data: z.object({
     profile: localProfileSchema.nullable(),
-    friends: z.array(friendSchema),
+    friends: z.array(
+      friendSchema.refine((friend) => friend.id !== "me", {
+        message: 'Friend ID cannot be "me".',
+      }),
+    ),
     groups: z.array(groupSchema),
     expenses: z.array(expenseSchema),
     settlements: z.array(settlementSchema),
@@ -115,7 +119,7 @@ export function validateBackupPayload(rawJson: unknown): BackupValidationResult 
     "group ID",
     errors,
   );
-  collectDuplicateIds(
+  const expenseIds = collectDuplicateIds(
     data.expenses as unknown as ReadonlyArray<Record<string, unknown>>,
     "id",
     "expense ID",
@@ -142,6 +146,31 @@ export function validateBackupPayload(rawJson: unknown): BackupValidationResult 
 
   const isKnownMember = (memberId: string): boolean =>
     memberId === "me" || friendIds.has(memberId);
+
+  for (const entry of data.expenseHistory) {
+    if (!expenseIds.has(entry.expenseId)) {
+      errors.push(`Expense history "${entry.historyId}" references missing expense "${entry.expenseId}".`);
+    }
+    let snapshotPaid = 0n;
+    for (const payer of entry.snapshot.payers) {
+      snapshotPaid += BigInt(payer.paidMinor);
+    }
+    let snapshotOwed = 0n;
+    for (const share of entry.snapshot.shares) {
+      snapshotOwed += BigInt(share.owedMinor);
+    }
+    const snapshotTotal = BigInt(entry.snapshot.totalMinor);
+    if (snapshotPaid !== snapshotTotal) {
+      errors.push(
+        `Expense history "${entry.historyId}" snapshot payers sum (${snapshotPaid}) does not match totalMinor (${snapshotTotal}).`,
+      );
+    }
+    if (snapshotOwed !== snapshotTotal) {
+      errors.push(
+        `Expense history "${entry.historyId}" snapshot shares sum (${snapshotOwed}) does not match totalMinor (${snapshotTotal}).`,
+      );
+    }
+  }
 
   for (const group of data.groups) {
     for (const memberId of group.memberIds) {

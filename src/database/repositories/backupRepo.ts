@@ -3,6 +3,134 @@ import {
   validateBackupPayload,
 } from "../backupSchemas";
 import { db, type SplitLocalCoreDB } from "../db";
+import type { Expense, Friend, Group, Settlement } from "../types";
+import {
+  AccountingInvariantError,
+  calculateBalancesByCurrency,
+  calculateCrossGroupFriendBalances,
+} from "../../modules/balances";
+
+function assertActiveReferentialIntegrity(
+  friends: Iterable<Friend>,
+  groups: Iterable<Group>,
+  expenses: Iterable<Expense>,
+  settlements: Iterable<Settlement>,
+  contextLabel: string,
+): void {
+  const activeFriendIds = new Set<string>();
+  for (const friend of friends) {
+    if (friend.deletedAt === undefined) {
+      activeFriendIds.add(friend.id);
+    }
+  }
+  const activeGroupsById = new Map<string, Group>();
+  for (const group of groups) {
+    if (group.deletedAt === undefined) {
+      activeGroupsById.set(group.id, group);
+    }
+  }
+
+  const isActiveMember = (memberId: string): boolean =>
+    memberId === "me" || activeFriendIds.has(memberId);
+
+  const errors: string[] = [];
+
+  for (const group of activeGroupsById.values()) {
+    for (const memberId of group.memberIds) {
+      if (!isActiveMember(memberId)) {
+        errors.push(
+          `${contextLabel}: active group "${group.id}" references inactive or deleted member "${memberId}".`,
+        );
+      }
+    }
+  }
+
+  for (const expense of expenses) {
+    if (expense.deletedAt !== undefined) {
+      continue;
+    }
+    const memberIds = [
+      ...expense.payers.map((p) => p.memberId),
+      ...expense.shares.map((s) => s.memberId),
+    ];
+    for (const memberId of memberIds) {
+      if (!isActiveMember(memberId)) {
+        errors.push(
+          `${contextLabel}: active expense "${expense.id}" references inactive or deleted member "${memberId}".`,
+        );
+      }
+    }
+    if (expense.groupId !== undefined) {
+      const group = activeGroupsById.get(expense.groupId);
+      if (!group) {
+        errors.push(
+          `${contextLabel}: active expense "${expense.id}" references inactive or deleted group "${expense.groupId}".`,
+        );
+      } else {
+        for (const memberId of memberIds) {
+          if (!group.memberIds.includes(memberId)) {
+            errors.push(
+              `${contextLabel}: active expense "${expense.id}" references member "${memberId}" removed from group "${group.id}".`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  for (const settlement of settlements) {
+    if (settlement.deletedAt !== undefined) {
+      continue;
+    }
+    const memberIds = [settlement.fromMemberId, settlement.toMemberId];
+    for (const memberId of memberIds) {
+      if (!isActiveMember(memberId)) {
+        errors.push(
+          `${contextLabel}: active settlement "${settlement.id}" references inactive or deleted member "${memberId}".`,
+        );
+      }
+    }
+    if (settlement.groupId !== undefined) {
+      const group = activeGroupsById.get(settlement.groupId);
+      if (!group) {
+        errors.push(
+          `${contextLabel}: active settlement "${settlement.id}" references inactive or deleted group "${settlement.groupId}".`,
+        );
+      } else {
+        for (const memberId of memberIds) {
+          if (!group.memberIds.includes(memberId)) {
+            errors.push(
+              `${contextLabel}: active settlement "${settlement.id}" references member "${memberId}" removed from group "${group.id}".`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new BackupValidationError(errors);
+  }
+}
+
+function assertSafeLedgerBalances(
+  groups: Iterable<Group>,
+  expenses: Iterable<Expense>,
+  settlements: Iterable<Settlement>,
+): void {
+  const groupRows = Array.from(groups);
+  const expenseRows = Array.from(expenses);
+  const settlementRows = Array.from(settlements);
+  try {
+    calculateBalancesByCurrency(expenseRows, settlementRows);
+    calculateCrossGroupFriendBalances("me", groupRows, expenseRows, settlementRows);
+  } catch (error) {
+    if (error instanceof AccountingInvariantError) {
+      throw new BackupValidationError([error.message]);
+    }
+    throw error;
+  }
+}
 
 export class BackupValidationError extends Error {
   readonly errors: string[];
@@ -106,6 +234,15 @@ export async function importLedgerBackup(
       let skipped = 0;
 
       if (mode === "replace") {
+        assertActiveReferentialIntegrity(
+          data.friends,
+          data.groups,
+          data.expenses,
+          data.settlements,
+          "Replace conflict",
+        );
+
+        assertSafeLedgerBalances(data.groups, data.expenses, data.settlements);
         await Promise.all([
           database.profile.clear(),
           database.friends.clear(),
@@ -201,90 +338,18 @@ export async function importLedgerBackup(
       );
 
       // Post-merge referential integrity check across all active merged records
-      const activeFriendIds = new Set<string>();
-      for (const friend of mergedFriends.mergedMap.values()) {
-        if (friend.deletedAt === undefined) {
-          activeFriendIds.add(friend.id);
-        }
-      }
-      const activeGroupsById = new Map<string, (typeof data.groups)[number]>();
-      for (const group of mergedGroups.mergedMap.values()) {
-        if (group.deletedAt === undefined) {
-          activeGroupsById.set(group.id, group);
-        }
-      }
-
-      const isActiveMember = (memberId: string): boolean =>
-        memberId === "me" || activeFriendIds.has(memberId);
-
-      const mergeErrors: string[] = [];
-
-      for (const expense of mergedExpenses.mergedMap.values()) {
-        if (expense.deletedAt !== undefined) {
-          continue;
-        }
-        const memberIds = [
-          ...expense.payers.map((p) => p.memberId),
-          ...expense.shares.map((s) => s.memberId),
-        ];
-        for (const memberId of memberIds) {
-          if (!isActiveMember(memberId)) {
-            mergeErrors.push(
-              `Merge conflict: active expense "${expense.id}" references inactive or deleted member "${memberId}".`,
-            );
-          }
-        }
-        if (expense.groupId !== undefined) {
-          const group = activeGroupsById.get(expense.groupId);
-          if (!group) {
-            mergeErrors.push(
-              `Merge conflict: active expense "${expense.id}" references inactive or deleted group "${expense.groupId}".`,
-            );
-          } else {
-            for (const memberId of memberIds) {
-              if (!group.memberIds.includes(memberId)) {
-                mergeErrors.push(
-                  `Merge conflict: active expense "${expense.id}" references member "${memberId}" removed from group "${group.id}".`,
-                );
-              }
-            }
-          }
-        }
-      }
-
-      for (const settlement of mergedSettlements.mergedMap.values()) {
-        if (settlement.deletedAt !== undefined) {
-          continue;
-        }
-        const memberIds = [settlement.fromMemberId, settlement.toMemberId];
-        for (const memberId of memberIds) {
-          if (!isActiveMember(memberId)) {
-            mergeErrors.push(
-              `Merge conflict: active settlement "${settlement.id}" references inactive or deleted member "${memberId}".`,
-            );
-          }
-        }
-        if (settlement.groupId !== undefined) {
-          const group = activeGroupsById.get(settlement.groupId);
-          if (!group) {
-            mergeErrors.push(
-              `Merge conflict: active settlement "${settlement.id}" references inactive or deleted group "${settlement.groupId}".`,
-            );
-          } else {
-            for (const memberId of memberIds) {
-              if (!group.memberIds.includes(memberId)) {
-                mergeErrors.push(
-                  `Merge conflict: active settlement "${settlement.id}" references member "${memberId}" removed from group "${group.id}".`,
-                );
-              }
-            }
-          }
-        }
-      }
-
-      if (mergeErrors.length > 0) {
-        throw new BackupValidationError(mergeErrors);
-      }
+      assertActiveReferentialIntegrity(
+        mergedFriends.mergedMap.values(),
+        mergedGroups.mergedMap.values(),
+        mergedExpenses.mergedMap.values(),
+        mergedSettlements.mergedMap.values(),
+        "Merge conflict",
+      );
+      assertSafeLedgerBalances(
+        mergedGroups.mergedMap.values(),
+        mergedExpenses.mergedMap.values(),
+        mergedSettlements.mergedMap.values(),
+      );
 
       if (data.profile !== null) {
         if (!existingProfile) {

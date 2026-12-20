@@ -294,7 +294,10 @@ export async function getExpenseHistory(
     .where("expenseId")
     .equals(expenseId)
     .toArray();
-  return entries.sort((a, b) => a.version - b.version);
+  return entries.sort((a, b) =>
+    a.version - b.version || a.changedAt - b.changedAt ||
+    (a.historyId < b.historyId ? -1 : a.historyId > b.historyId ? 1 : 0),
+  );
 }
 
 export async function listActiveExpenses(
