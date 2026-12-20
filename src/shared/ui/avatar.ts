@@ -11,8 +11,8 @@ export function getInitials(name: string, fallback = "ME"): string {
   if (parts.length === 0) {
     return fallback;
   }
-  const first = parts[0]?.[0] ?? "";
-  const second = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";
+  const first = Array.from(parts[0] ?? "")[0] ?? "";
+  const second = parts.length > 1 ? (Array.from(parts[parts.length - 1] ?? "")[0] ?? "") : "";
   return `${first}${second}`.toUpperCase();
 }
 

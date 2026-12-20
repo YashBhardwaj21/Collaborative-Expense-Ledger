@@ -43,6 +43,9 @@ function getCurrencyExponent(currency: string): CurrencyExponent {
 export function parseMajorToMinor(input: string, currency: string): number {
   const exponent = getCurrencyExponent(currency);
   const trimmed = input.trim();
+  if (trimmed.length > 64) {
+    throw new Error("Amount cannot exceed 64 characters");
+  }
 
   if (trimmed.length === 0) {
     throw new Error("Amount cannot be empty");
