@@ -36,7 +36,7 @@ export function calculateExactSplit(
     owedSum += entry.owedMinor;
     return {
       memberId,
-      owedMinor: entry.owedMinor,
+      owedMinor: entry.owedMinor === 0 ? 0 : entry.owedMinor,
     };
   });
 

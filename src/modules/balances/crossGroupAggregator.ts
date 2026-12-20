@@ -32,12 +32,12 @@ export interface CrossGroupFriendBalancesResult {
  * (consistent with `simplifyCurrencyDebts`), pruning zero-net currencies
  * and omitting friends with no outstanding balances.
  */
-export function calculateCrossGroupFriendBalances(
+export function calculateCrossGroupFriendBalancesBigInt(
   meId: string,
   groups: readonly Group[],
   expenses: readonly Expense[],
   settlements: readonly Settlement[],
-): CrossGroupFriendBalancesResult {
+): Map<string, Map<CurrencyCode, bigint>> {
   // 1. Non-group 1-to-1 expenses & settlements (retained as bigint until merged)
   const friendMap = collectNonGroupPairwiseBalancesBigInt(
     meId,
@@ -123,6 +123,31 @@ export function calculateCrossGroupFriendBalances(
       }
     }
   }
+
+  return friendMap;
+}
+
+/**
+ * Aggregates `meId`'s net balance with each friend per currency across:
+ * 1. Non-group 1-to-1 expenses & settlements (`groupId === undefined`).
+ * 2. Every active group (`!deletedAt`), honoring `group.simplifyDebts`.
+ *
+ * `friendBalances` strictly contains non-zero outstanding positions
+ * (consistent with `simplifyCurrencyDebts`), pruning zero-net currencies
+ * and omitting friends with no outstanding balances.
+ */
+export function calculateCrossGroupFriendBalances(
+  meId: string,
+  groups: readonly Group[],
+  expenses: readonly Expense[],
+  settlements: readonly Settlement[],
+): CrossGroupFriendBalancesResult {
+  const friendMap = calculateCrossGroupFriendBalancesBigInt(
+    meId,
+    groups,
+    expenses,
+    settlements,
+  );
 
   const friendBalances = createNullRecord<Record<CurrencyCode, number>>();
   const totalsBigMap = new Map<
