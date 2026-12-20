@@ -143,7 +143,9 @@ export const settlementSchema = z.object({
   currency: currencyCodeSchema,
   method: z.enum(["upi", "cash", "bank", "other"]),
   status: z.literal("confirmed"),
-  upiRef: nonEmptyStringSchema.optional(),
+  upiRef: nonEmptyStringSchema
+    .max(35, "Reference ID must be 35 characters or fewer")
+    .optional(),
   confirmedAt: timestampSchema,
   updatedAt: timestampSchema,
   deletedAt: timestampSchema.optional(),

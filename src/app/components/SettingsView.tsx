@@ -1,5 +1,24 @@
-import { Pencil } from "lucide-react";
-import { useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Pencil,
+  Upload,
+} from "lucide-react";
+import { useRef, useState, type ChangeEvent } from "react";
+import {
+  type BackupRecordCounts,
+  type SplitLocalBackup,
+  validateBackupPayload,
+} from "../../database/backupSchemas";
+import {
+  BackupValidationError,
+  exportLedgerBackup,
+  importLedgerBackup,
+} from "../../database/repositories/backupRepo";
+import { buildExpensesCsv } from "../../modules/dashboard/csvExport";
+import { getInitials } from "../../shared/ui/avatar";
 import { useLedger } from "../providers/LedgerProvider";
 import { ProfileModal, type ProfileFormValues } from "./ProfileModal";
 
@@ -18,16 +37,6 @@ const CURRENCY_DISPLAY: Readonly<Record<string, string>> = {
   TND: "TND (DT)",
 };
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    return "ME";
-  }
-  const first = parts[0]?.[0] ?? "";
-  const second = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";
-  return `${first}${second}`.toUpperCase();
-}
-
 export function formatStorageKb(usageBytes: number | null): string {
   if (usageBytes === null) {
     return "Unavailable";
@@ -36,15 +45,50 @@ export function formatStorageKb(usageBytes: number | null): string {
   return `${kb} KB`;
 }
 
+function triggerBrowserDownload(
+  content: string,
+  filename: string,
+  mimeType: string,
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 export function SettingsView() {
   const {
     profile,
+    allFriends,
+    groups,
+    expenses,
     isOnline,
     storagePersistence,
     storageEstimate,
+    refreshLedger,
     saveProfilePatch,
   } = useLedger();
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [pendingPreview, setPendingPreview] = useState<{
+    backup: SplitLocalBackup;
+    counts: BackupRecordCounts;
+  } | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [importSuccess, setImportSuccess] = useState<string | null>(null);
 
   const persistenceLabel =
     storagePersistence === "granted"
@@ -65,6 +109,104 @@ export function SettingsView() {
       upiVpa: values.upiVpa,
     });
     setIsEditingProfile(false);
+  }
+
+  async function handleExportJson(): Promise<void> {
+    if (isExporting) {
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const backup = await exportLedgerBackup();
+      triggerBrowserDownload(
+        JSON.stringify(backup, null, 2),
+        `untangle-backup-${getTodayIsoDate()}.json`,
+        "application/json",
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  }
+
+  function handleExportCsv(): void {
+    const csv = buildExpensesCsv({
+      meId: profile?.id ?? "me",
+      meName: profile?.displayName ?? "You",
+      friends: allFriends,
+      groups,
+      expenses,
+    });
+    triggerBrowserDownload(
+      csv,
+      `untangle-expenses-${getTodayIsoDate()}.csv`,
+      "text/csv;charset=utf-8",
+    );
+  }
+
+  async function handleBackupFileSelect(
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> {
+    const file = event.target.files?.[0];
+    setImportErrors([]);
+    setImportSuccess(null);
+    setConfirmReplace(false);
+    setPendingPreview(null);
+
+    if (!file) {
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      const validation = validateBackupPayload(parsed);
+      if (!validation.ok) {
+        setImportErrors(validation.errors);
+        return;
+      }
+      setPendingPreview({
+        backup: validation.backup,
+        counts: validation.counts,
+      });
+    } catch {
+      setImportErrors([
+        "Could not parse JSON file. Select a valid Untangle backup JSON.",
+      ]);
+    } finally {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }
+
+  async function handleRunImport(mode: "merge" | "replace"): Promise<void> {
+    if (!pendingPreview || isImporting) {
+      return;
+    }
+
+    setIsImporting(true);
+    setImportErrors([]);
+    setImportSuccess(null);
+
+    try {
+      const summary = await importLedgerBackup(pendingPreview.backup, mode);
+      await refreshLedger();
+      setPendingPreview(null);
+      setConfirmReplace(false);
+      setImportSuccess(
+        `Imported: ${summary.added} added, ${summary.updated} updated, ${summary.skipped} skipped`,
+      );
+    } catch (err) {
+      if (err instanceof BackupValidationError) {
+        setImportErrors(err.errors);
+      } else {
+        setImportErrors([
+          err instanceof Error ? err.message : "Failed to import backup.",
+        ]);
+      }
+    } finally {
+      setIsImporting(false);
+    }
   }
 
   return (
@@ -140,6 +282,142 @@ export function SettingsView() {
             <dd className="tabular-currency">{usageText}</dd>
           </div>
         </dl>
+      </section>
+
+      <section
+        className="surface-card settings-card settings-backup-card"
+        aria-label="Backup & Data Portability"
+      >
+        <h2 className="card-heading">Backup & Data Portability</h2>
+        <p className="muted-copy">
+          Export your local ledger as a JSON backup or an expenses CSV, or
+          restore from a previous backup file.
+        </p>
+
+        <div className="backup-section-block">
+          <h3 className="backup-subheading">Export</h3>
+          <div className="backup-action-row">
+            <button
+              type="button"
+              className="btn-coral-outline backup-btn"
+              onClick={() => void handleExportJson()}
+              disabled={isExporting}
+            >
+              <Download size={15} strokeWidth={1.75} />
+              <span>
+                {isExporting ? "Exporting..." : "Download JSON Backup"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="btn-secondary backup-btn"
+              onClick={handleExportCsv}
+            >
+              <FileSpreadsheet size={15} strokeWidth={1.75} />
+              <span>Export Expenses CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="backup-section-block">
+          <h3 className="backup-subheading">Import / Restore</h3>
+          <label className="backup-file-label">
+            <Upload size={15} strokeWidth={1.75} />
+            <span>Choose Backup JSON File</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={(e) => void handleBackupFileSelect(e)}
+              disabled={isImporting}
+            />
+          </label>
+
+          {importErrors.length > 0 && (
+            <div className="backup-error-box" role="alert">
+              <p className="backup-error-title">Backup validation failed:</p>
+              <ul className="backup-error-list">
+                {importErrors.map((err, idx) => (
+                  <li key={idx}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {importSuccess && (
+            <div className="backup-success-box" role="status">
+              <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span>{importSuccess}</span>
+            </div>
+          )}
+
+          {pendingPreview && (
+            <div className="backup-preview-box">
+              <div className="backup-preview-meta">
+                <span className="backup-preview-counts tabular-currency">
+                  {`${pendingPreview.counts.friends} friends · ${pendingPreview.counts.groups} groups · ${pendingPreview.counts.expenses} expenses · ${pendingPreview.counts.settlements} settlements`}
+                </span>
+                <span className="backup-preview-date">
+                  {`Exported: ${pendingPreview.backup.exportedAt}`}
+                </span>
+              </div>
+
+              {confirmReplace ? (
+                <div className="upi-confirm-strip" role="alert">
+                  <div className="upi-confirm-warning">
+                    <AlertTriangle
+                      size={16}
+                      strokeWidth={1.75}
+                      className="upi-confirm-icon"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      This overwrites your current local records. Continue?
+                    </span>
+                  </div>
+                  <div className="backup-action-row">
+                    <button
+                      type="button"
+                      className="btn-danger-solid"
+                      onClick={() => void handleRunImport("replace")}
+                      disabled={isImporting}
+                    >
+                      {isImporting ? "Replacing..." : "Confirm Replace"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setConfirmReplace(false)}
+                      disabled={isImporting}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="backup-action-row">
+                  <button
+                    type="button"
+                    className="btn-primary backup-btn"
+                    onClick={() => void handleRunImport("merge")}
+                    disabled={isImporting}
+                  >
+                    {isImporting ? "Importing..." : "Merge Into Current Vault"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger-outline backup-btn"
+                    onClick={() => setConfirmReplace(true)}
+                    disabled={isImporting}
+                  >
+                    Replace Entire Vault
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </section>
 
       {isEditingProfile && profile && (

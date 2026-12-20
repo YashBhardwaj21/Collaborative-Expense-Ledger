@@ -127,7 +127,7 @@ describe("Phase 3 Core UI integration tests", () => {
     );
 
     // Switch to Friends tab and create Priya
-    await user.click(screen.getByRole("tab", { name: "Friends" }));
+    await user.click(await screen.findByRole("tab", { name: "Friends" }));
     const friendInspector = screen.getByRole("complementary", {
       name: "Friend inspector",
     });

@@ -1,9 +1,10 @@
 import { Plus, Receipt, RotateCcw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLedger } from "../../app/providers/LedgerProvider";
 import { restoreExpense } from "../../database/repositories/expenseRepo";
 import type { Expense } from "../../database/types";
 import { formatCurrencyAmount } from "../../shared/currency/format";
+import { formatShortDate } from "../../shared/ui/date";
 import { ExpenseDetailDrawer } from "./components/ExpenseDetailDrawer";
 
 const CATEGORY_OPTIONS = [
@@ -15,29 +16,6 @@ const CATEGORY_OPTIONS = [
   { id: "entertainment", label: "Entertainment" },
   { id: "other", label: "Other" },
 ] as const;
-
-const MONTH_NAMES = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-function formatShortDate(isoDate: string): string {
-  const parts = isoDate.split("-");
-  const monthIdx = Number(parts[1]) - 1;
-  const day = Number(parts[2]);
-  const monthLabel = MONTH_NAMES[monthIdx] ?? "";
-  return monthLabel && day ? `${monthLabel} ${day}` : isoDate;
-}
 
 function getMyNetInExpense(expense: Expense): {
   involved: boolean;
@@ -64,11 +42,13 @@ function getMyNetInExpense(expense: Expense): {
 }
 
 interface ExpensesPageProps {
+  defaultExpenseId?: string | undefined;
   onAddExpense: () => void;
   onEditExpense: (expense: Expense) => void;
 }
 
 export function ExpensesPage({
+  defaultExpenseId,
   onAddExpense,
   onEditExpense,
 }: ExpensesPageProps) {
@@ -85,9 +65,15 @@ export function ExpensesPage({
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [showDeleted, setShowDeleted] = useState(false);
   const [selectedExpenseId, setSelectedExpenseId] = useState<string | null>(
-    null,
+    defaultExpenseId ?? null,
   );
   const [rowError, setRowError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (defaultExpenseId !== undefined) {
+      setSelectedExpenseId(defaultExpenseId);
+    }
+  }, [defaultExpenseId]);
 
   const friendsById = useMemo(
     () => new Map(allFriends.map((f) => [f.id, f])),

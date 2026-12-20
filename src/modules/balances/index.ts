@@ -4,6 +4,7 @@ export {
   calculateGroupBalances,
   calculateNonGroupPairwiseBalances,
 } from "./balanceEngine";
+export { toSafeNumber } from "./errors";
 export {
   calculateCrossGroupFriendBalances,
   type CrossGroupFriendBalancesResult,

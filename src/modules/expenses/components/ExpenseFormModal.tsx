@@ -13,6 +13,7 @@ import {
   formatMinorToMajor,
   parseMajorToMinor,
 } from "../../../shared/currency/money";
+import { getInitials } from "../../../shared/ui/avatar";
 import {
   calculateExpenseShares,
   SplitValidationError,
@@ -47,16 +48,6 @@ function getTodayIsoDate(): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    return "M";
-  }
-  const first = parts[0]?.[0] ?? "";
-  const second = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";
-  return `${first}${second}`.toUpperCase();
 }
 
 function parseSignedMajorToMinor(raw: string, currency: string): number {

@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowLeftRight,
   Pencil,
   Plus,
   RotateCcw,
@@ -9,18 +10,9 @@ import {
 import { useEffect, useState } from "react";
 import type { Friend, Group, LocalProfile } from "../../../database/types";
 import { formatCurrencyAmount } from "../../../shared/currency/format";
+import { getInitials } from "../../../shared/ui/avatar";
 import type { CurrencyBalanceBucket } from "../../balances";
 import { GROUP_TYPE_LABELS } from "./GroupCard";
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    return "M";
-  }
-  const first = parts[0]?.[0] ?? "";
-  const second = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";
-  return `${first}${second}`.toUpperCase();
-}
 
 interface GroupDetailPaneProps {
   group: Group;
@@ -31,6 +23,7 @@ interface GroupDetailPaneProps {
   integrityError: string | null;
   onBack?: (() => void) | undefined;
   onAddExpense: () => void;
+  onSettleUp?: (() => void) | undefined;
   onEdit: (group: Group) => void;
   onDelete: (group: Group) => void;
   onRestore: (group: Group) => void;
@@ -48,6 +41,7 @@ export function GroupDetailPane({
   integrityError,
   onBack,
   onAddExpense,
+  onSettleUp,
   onEdit,
   onDelete,
   onRestore,
@@ -143,6 +137,16 @@ export function GroupDetailPane({
                 <Plus size={15} strokeWidth={2} />
                 <span>Add Expense</span>
               </button>
+              {onSettleUp && (
+                <button
+                  type="button"
+                  className="btn-coral-outline"
+                  onClick={onSettleUp}
+                >
+                  <ArrowLeftRight size={15} strokeWidth={1.75} />
+                  <span>Settle Up</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-secondary"

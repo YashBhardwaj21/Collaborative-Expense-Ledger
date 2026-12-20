@@ -9,15 +9,34 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { DashboardPage } from "../modules/dashboard/DashboardPage";
 import { ExpenseFormModal } from "../modules/expenses/components/ExpenseFormModal";
-import { ExpensesPage } from "../modules/expenses/ExpensesPage";
-import { FriendsGroupsView } from "../modules/friends/components/FriendsGroupsView";
 import type { Expense } from "../database/types";
 import { BrandMark } from "./components/BrandMark";
 import { ProfileModal, type ProfileFormValues } from "./components/ProfileModal";
-import { formatStorageKb, SettingsView } from "./components/SettingsView";
 import { useLedger } from "./providers/LedgerProvider";
+
+const FriendsGroupsView = lazy(() =>
+  import("../modules/friends/components/FriendsGroupsView").then((m) => ({
+    default: m.FriendsGroupsView,
+  })),
+);
+const ExpensesPage = lazy(() =>
+  import("../modules/expenses/ExpensesPage").then((m) => ({
+    default: m.ExpensesPage,
+  })),
+);
+const SettlementsPage = lazy(() =>
+  import("../modules/settlements/SettlementsPage").then((m) => ({
+    default: m.SettlementsPage,
+  })),
+);
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((m) => ({
+    default: m.SettingsView,
+  })),
+);
 
 export type AppRoute =
   | "dashboard"
@@ -61,33 +80,9 @@ function readRouteFromHash(): AppRoute {
   return VALID_ROUTES.has(raw) ? raw : "dashboard";
 }
 
-function PlaceholderSection({
-  title,
-  description,
-  icon: Icon,
-}: {
-  title: string;
-  description: string;
-  icon: LucideIcon;
-}) {
-  return (
-    <section className="surface-card placeholder-card">
-      <div className="placeholder-icon-wrap" aria-hidden="true">
-        <Icon size={22} strokeWidth={1.5} />
-      </div>
-      <h2 className="placeholder-title">{title}</h2>
-      <p className="placeholder-copy">{description}</p>
-    </section>
-  );
-}
-
 export function AppShell() {
   const {
     profile,
-    friends,
-    groups,
-    expenses,
-    settlements,
     isLoading,
     loadError,
     isOnline,
@@ -100,6 +95,18 @@ export function AppShell() {
   const [inspectedGroupId, setInspectedGroupId] = useState<string | undefined>(
     undefined,
   );
+  const [friendsDefaultGroupId, setFriendsDefaultGroupId] = useState<
+    string | undefined
+  >(undefined);
+  const [friendsResetKey, setFriendsResetKey] = useState(0);
+  const [expenseDefaultId, setExpenseDefaultId] = useState<string | undefined>(
+    undefined,
+  );
+  const [expenseResetKey, setExpenseResetKey] = useState(0);
+  const [settlementDefaultGroupId, setSettlementDefaultGroupId] = useState<
+    string | undefined
+  >(undefined);
+  const [settlementResetKey, setSettlementResetKey] = useState(0);
   const [expenseModal, setExpenseModal] = useState<{
     isOpen: boolean;
     defaultGroupId?: string | undefined;
@@ -127,7 +134,7 @@ export function AppShell() {
   const storagePillText =
     storageEstimate.usageBytes === null
       ? "Browser Storage · Est. —"
-      : `Browser Storage · Est. ${formatStorageKb(storageEstimate.usageBytes)}`;
+      : `Browser Storage · Est. ${Math.max(0, Math.round(storageEstimate.usageBytes / 1024))} KB`;
 
   async function handleOnboardingSubmit(
     values: ProfileFormValues,
@@ -158,24 +165,46 @@ export function AppShell() {
   switch (route) {
     case "dashboard":
       mainContent = (
-        <PlaceholderSection
-          title="Balance Overview"
-          description={`${friends.length} friends · ${groups.length} groups · ${expenses.length} expenses · ${settlements.length} settlements recorded.`}
-          icon={Home}
+        <DashboardPage
+          onAddExpense={() => openAddExpenseModal()}
+          onOpenFriendsGroups={(groupId) => {
+            setFriendsDefaultGroupId(groupId);
+            setFriendsResetKey((prev) => prev + 1);
+            navigateTo("friends-groups");
+          }}
+          onOpenExpenses={(expenseId) => {
+            setExpenseDefaultId(expenseId);
+            setExpenseResetKey((prev) => prev + 1);
+            navigateTo("expenses");
+          }}
+          onOpenSettlements={(groupId) => {
+            setSettlementDefaultGroupId(groupId);
+            setSettlementResetKey((prev) => prev + 1);
+            navigateTo("settlements");
+          }}
         />
       );
       break;
     case "friends-groups":
       mainContent = (
         <FriendsGroupsView
+          key={friendsResetKey}
+          defaultGroupId={friendsDefaultGroupId}
           onAddExpense={(defaultGroupId) => openAddExpenseModal(defaultGroupId)}
           onInspectedGroupChange={setInspectedGroupId}
+          onSettleGroup={(groupId) => {
+            setSettlementDefaultGroupId(groupId);
+            setSettlementResetKey((prev) => prev + 1);
+            navigateTo("settlements");
+          }}
         />
       );
       break;
     case "expenses":
       mainContent = (
         <ExpensesPage
+          key={expenseResetKey}
+          defaultExpenseId={expenseDefaultId}
           onAddExpense={() => openAddExpenseModal()}
           onEditExpense={(exp) => openEditExpenseModal(exp)}
         />
@@ -183,10 +212,9 @@ export function AppShell() {
       break;
     case "settlements":
       mainContent = (
-        <PlaceholderSection
-          title="Settlements"
-          description="Record confirmed payments and simplify balances across groups."
-          icon={ArrowLeftRight}
+        <SettlementsPage
+          key={settlementResetKey}
+          defaultGroupId={settlementDefaultGroupId}
         />
       );
       break;
@@ -214,6 +242,16 @@ export function AppShell() {
                 href={`#${item.id}`}
                 onClick={(e) => {
                   e.preventDefault();
+                  if (item.id === "friends-groups") {
+                    setFriendsDefaultGroupId(undefined);
+                    setFriendsResetKey((prev) => prev + 1);
+                  } else if (item.id === "expenses") {
+                    setExpenseDefaultId(undefined);
+                    setExpenseResetKey((prev) => prev + 1);
+                  } else if (item.id === "settlements") {
+                    setSettlementDefaultGroupId(undefined);
+                    setSettlementResetKey((prev) => prev + 1);
+                  }
                   navigateTo(item.id);
                 }}
                 className={isActive ? "sidebar-link is-active" : "sidebar-link"}
@@ -318,7 +356,15 @@ export function AppShell() {
               </button>
             </section>
           ) : (
-            mainContent
+            <Suspense
+              fallback={
+                <div className="surface-card route-loading-card">
+                  Loading...
+                </div>
+              }
+            >
+              {mainContent}
+            </Suspense>
           )}
         </main>
       </div>
@@ -334,6 +380,16 @@ export function AppShell() {
               href={`#${item.id}`}
               onClick={(e) => {
                 e.preventDefault();
+                if (item.id === "friends-groups") {
+                  setFriendsDefaultGroupId(undefined);
+                  setFriendsResetKey((prev) => prev + 1);
+                } else if (item.id === "expenses") {
+                  setExpenseDefaultId(undefined);
+                  setExpenseResetKey((prev) => prev + 1);
+                } else if (item.id === "settlements") {
+                  setSettlementDefaultGroupId(undefined);
+                  setSettlementResetKey((prev) => prev + 1);
+                }
                 navigateTo(item.id);
               }}
               className={

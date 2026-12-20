@@ -52,11 +52,15 @@ function useIsDesktopLayout(): boolean {
 }
 
 export function FriendsGroupsView({
+  defaultGroupId,
   onAddExpense,
   onInspectedGroupChange,
+  onSettleGroup,
 }: {
+  defaultGroupId?: string | undefined;
   onAddExpense: (defaultGroupId?: string) => void;
   onInspectedGroupChange?: ((groupId: string | undefined) => void) | undefined;
+  onSettleGroup?: ((groupId: string) => void) | undefined;
 }) {
   const {
     profile,
@@ -93,7 +97,16 @@ export function FriendsGroupsView({
 
   // Groups tab state
   const [showDeletedGroups, setShowDeletedGroups] = useState(false);
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(
+    defaultGroupId ?? null,
+  );
+
+  useEffect(() => {
+    if (defaultGroupId !== undefined) {
+      setActiveTab("groups");
+      setSelectedGroupId(defaultGroupId);
+    }
+  }, [defaultGroupId]);
   const [groupModalMode, setGroupModalMode] = useState<
     "create" | "edit" | null
   >(null);
@@ -548,6 +561,11 @@ export function FriendsGroupsView({
                 setGroupIntegrityError(null);
               }}
               onAddExpense={() => onAddExpense(selectedGroup.id)}
+              onSettleUp={
+                onSettleGroup
+                  ? () => onSettleGroup(selectedGroup.id)
+                  : undefined
+              }
               onEdit={(g) => {
                 setEditingGroup(g);
                 setGroupModalMode("edit");
@@ -586,6 +604,11 @@ export function FriendsGroupsView({
                     groupBalances={groupBalancesMap.get(selectedGroup.id) ?? {}}
                     integrityError={groupIntegrityError}
                     onAddExpense={() => onAddExpense(selectedGroup.id)}
+                    onSettleUp={
+                      onSettleGroup
+                        ? () => onSettleGroup(selectedGroup.id)
+                        : undefined
+                    }
                     onEdit={(g) => {
                       setEditingGroup(g);
                       setGroupModalMode("edit");
